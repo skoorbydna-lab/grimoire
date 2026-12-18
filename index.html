@@ -40,7 +40,7 @@ header{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 8
 .acts{display:flex;flex-wrap:wrap;gap:8px}
 </style>
 <header><div class="hb">
-  <div class="brand"><h1>Grimoire</h1><span>Storyteller companion · Trouble Brewing · unofficial fan tool · v7</span></div>
+  <div class="brand"><h1>Grimoire</h1><span>Storyteller companion · Trouble Brewing · unofficial fan tool · v9</span></div>
   <div id="phasePill" class="phase" hidden></div>
   <div class="acts" id="topActs"></div>
 </div></header>
@@ -144,6 +144,10 @@ body.day .board{background:radial-gradient(circle at 50% 50%,#4a2a17 0%,#2a1a10 
 #toast.show{display:block}
 </style>
 <style>
+.chat{max-height:min(55vh,520px);overflow:auto;display:grid;gap:4px;align-content:start;padding-right:4px}
+.msg{padding:6px 10px;border-radius:8px;background:var(--panel2);font-size:15px}
+.msg.sys,.msg.hint{background:none;color:var(--mute);padding:4px 2px}.msg.phase{background:none;color:var(--gold);font-family:Cinzel,serif;font-weight:700;padding:8px 2px 2px}
+.msg.claim{border-left:3px solid var(--tf)}.msg.acc{border-left:3px solid var(--mn)}.msg.nom,.msg.vote{background:#2c1830}.msg.death{background:#4a1018;color:#fff}.msg.end{background:var(--gold);color:#1a1008;font-weight:700}
 .pdot{position:absolute;top:-3px;right:-3px;width:20%;height:20%;border-radius:50%;background:#6b6b6b;border:2px solid #000}
 .pdot.on{background:#3fd27a}
 .code{font:700 44px/1 Cinzel,serif;letter-spacing:.12em;color:var(--gold)}
@@ -250,7 +254,8 @@ function fbMsg(e){const c=e&&(e.code||e.message)||String(e);
  if(/unavailable|network/i.test(c))return"Can't reach Firebase. Check the internet connection.";
  return'Firebase error: '+c}
 const QS=new URLSearchParams(location.search);
-const MODE=QS.has('join')?'player':'host';
+const MODE=QS.has('join')?'player':(QS.has('solo')||location.hash==='#solo')?'solo':'host';
+addEventListener('hashchange',()=>{const want=location.hash==='#solo'?'solo':'host';if(MODE!=='player'&&want!==MODE&&!QS.has('solo'))location.reload()});
 const fresh=(keep)=>({v:1,stage:'setup',count:keep?.count||8,names:keep?.names||[],bag:[],players:[],bluffs:[],phase:{k:'night',n:1},done:{},noms:[],block:null,vote:null,execToday:null,lastExec:null,virgin:null,log:[],tab:'night',lobby:keep?.lobby||{code:null,open:false,members:[]},prompts:{},inbox:{},buzz:{},choices:{},requests:[],alerts:keep?.alerts||{mode:'vibrate',decoy:true}});
 let S=fresh();
 let U=[];
@@ -303,6 +308,7 @@ function renderSetup(){
   <div class="names">${names}</div>
  </section>
  <section class="card"><h2>Players' phones</h2>${lobbyHTML(true)}</section>
+ <section class="card row" style="justify-content:space-between"><div><h2>Practise solo</h2><span class="mute">Play one seat yourself against bots, with the app as Storyteller.</span></div><a class="rt" style="--c:var(--gold);display:inline-flex;align-items:center;text-decoration:none;color:inherit" href="#solo">Play solo against bots</a></section>
  <section class="card"><h2>Characters in the bag</h2>
   <div class="row" style="margin-bottom:12px"><button data-act="randomBag">Random bag</button><button data-act="clearBag">Clear</button><span class="mute">Tap a character to add or remove it. Hover for its ability.</span></div>
   <div class="bag">${groups}</div>
@@ -367,7 +373,7 @@ function layout(){
  const c=$('#circle');if(!c)return;
  if(!ro){ro=new ResizeObserver(()=>layout());}
  ro.disconnect();ro.observe(c);
- const w=c.clientWidth,n=S.players.length||1,rad=.38;
+ const w=c.clientWidth,n=c.querySelectorAll('.seat').length||1,rad=.38;
  const ts=Math.max(42,Math.min(w*.17,(2*Math.PI*w*rad/n)*.68));
  c.style.setProperty('--ts',ts+'px');c.classList.toggle('small',ts<66);
  c.querySelectorAll('.seat').forEach((el,i)=>{const a=-Math.PI/2+i*2*Math.PI/n;el.style.left=(50+rad*100*Math.cos(a))+'%';el.style.top=(50+rad*100*Math.sin(a))+'%'});
@@ -642,7 +648,7 @@ const A={
 };
 document.addEventListener('click',e=>{
  if(e.target.closest('#reveal')){$('#reveal').classList.remove('show');return}
- if(e.target.id==='ov'){A.close();return}
+ if(e.target.id==='ov'){if(!soloLock)A.close();return}
  const el=e.target.closest('[data-act]');if(!el)return;
  const f=A[el.dataset.act];if(f)f(el);
 });
@@ -661,7 +667,7 @@ document.addEventListener('change',e=>{
  });drawer(i);
 });
 document.addEventListener('keydown',e=>{
- if(e.key==='Escape'){$('#reveal').classList.remove('show');A.close()}
+ if(e.key==='Escape'){$('#reveal').classList.remove('show');if(!soloLock)A.close()}
  if(e.key==='Enter'&&e.target.id==='logIn')A.logAdd();
  if((e.ctrlKey||e.metaKey)&&e.key==='z'&&!/INPUT|TEXTAREA/.test(e.target.tagName)){e.preventDefault();A.undo()}
 });
@@ -820,7 +826,7 @@ try{Object.assign(ME,JSON.parse(localStorage.getItem(PKEY)||'{}'))}catch(e){}
 const meSave=()=>{try{localStorage.setItem(PKEY,JSON.stringify(ME))}catch(e){}};
 function playerBoot(){
  document.title='Grimoire · player';
- $('#topActs').innerHTML='';$('.brand span').textContent='Player phone · Trouble Brewing · v7';
+ $('#topActs').innerHTML='';$('.brand span').textContent='Player phone · Trouble Brewing · v9';
  const code=(QS.get('join')||'').toUpperCase().replace(/[^A-Z]/g,'');
  if(code&&code!==ME.code){ME.code=code}
  if(ME.code&&ME.name&&(!code||code===ME.code))pConnect();else prender();
@@ -918,11 +924,461 @@ Object.assign(A,{
  pScript(){showScript=!showScript;prender()}
 });
 
+
+/* ---------- solo mode: the app is the Storyteller, bots fill the other seats ---------- */
+const BOTNAMES=['Ada','Bram','Cleo','Dev','Edie','Finn','Gus','Hana','Ivo','Juno','Kit','Lena','Milo','Nia','Otto','Pip','Rory','Sami','Tess','Wren'];
+const INFO_ROLES=['washerwoman','librarian','investigator','chef','empath','fortuneteller','undertaker','ravenkeeper'];
+const rnd=a=>a[Math.floor(Math.random()*a.length)];
+const chance=p=>Math.random()<p;
+const sleep=ms=>new Promise(r=>setTimeout(r,SOLO_FAST?0:ms));
+let SOLO_FAST=QS.has('fast');const AUTO=QS.has('auto');
+let G=null,soloAsk=null,soloLock=false,soloBusy=false;
+const SO={name:'',count:8};
+try{Object.assign(SO,JSON.parse(localStorage.getItem('botc-solo-v1')||'{}'))}catch(e){}
+const soSave=()=>{try{localStorage.setItem('botc-solo-v1',JSON.stringify(SO))}catch(e){}};
+
+const team=p=>R[p.role].t;
+const isEvilP=p=>['minion','demon'].includes(team(p));
+const bel=p=>p.role==='drunk'?p.fake:p.role;
+const works=p=>!p.poisoned&&p.role!=='drunk';
+const alivePs=()=>G.P.filter(p=>p.alive);
+const nm=i=>G.P[i].name;
+const others=(i,f=()=>true)=>G.P.map((p,k)=>k).filter(k=>k!==i&&f(G.P[k],k));
+const mates=i=>G.P.map((p,k)=>k).filter(k=>k!==i&&isEvilP(G.P[k]));
+function regEvil(p){if(p.role==='recluse')return chance(.5);if(p.role==='spy')return chance(.5);return isEvilP(p)}
+function regDemon(p){return p.role==='imp'||p.red||(p.role==='recluse'&&chance(.4))}
+function say(i,text,kind){G.chat.push({i,text,kind:kind||'say'});soloDraw()}
+function sys(text,kind){G.chat.push({i:-1,text,kind:kind||'sys'});soloDraw()}
+
+function soloDeal(){
+ const n=SO.count,b=DIST[n].slice();
+ const pick=(t,k,ex=[])=>shuffle(IDS.filter(id=>R[id].t===t&&!ex.includes(id))).slice(0,k);
+ const mins=pick('minion',b[2]);if(mins.includes('baron')){b[0]-=2;b[1]+=2}
+ const bag=shuffle([...pick('townsfolk',b[0]),...pick('outsider',b[1]),...mins,...pick('demon',b[3])]);
+ const unused=IDS.filter(id=>!bag.includes(id));
+ const fake=rnd(unused.filter(id=>R[id].t==='townsfolk'));
+ const names=shuffle(BOTNAMES).slice(0,n-1);
+ const me=Math.floor(Math.random()*n);
+ const P=bag.map((role,i)=>({name:i===me?(SO.name||'You'):names.pop(),bot:i!==me,role,fake:role==='drunk'?fake:null,alive:true,ghost:true,poisoned:false,safe:false,master:null,claim:null,known:[],shared:0,red:false,slayerUsed:false,virginUsed:false,diedAtNight:false,nomBy:false,nomOn:false}));
+ const good=P.filter(p=>!isEvilP(p)&&p.role!=='fortuneteller');if(good.length)rnd(good).red=true;
+ const bluffs=shuffle(unused.filter(id=>['townsfolk','outsider'].includes(R[id].t)&&id!==fake&&id!=='drunk')).slice(0,3);
+ G={P,me,bluffs,night:1,day:0,phase:'night',chat:[],ev:[],acc:[],block:null,noms:0,execToday:null,lastExec:null,winner:null,why:'',stage:'play',deathsTonight:[]};
+}
+/* --- human prompts --- */
+function humanPick(title,text,n,filter){
+ if(AUTO)return Promise.resolve(shuffle(G.P.map((p,i)=>i).filter(i=>filter(G.P[i],i))).slice(0,n));
+ return new Promise(res=>{soloLock=true;soloAsk={res,n,sel:[],filter};
+  const draw=()=>openDlg(`<h2>${esc(title)}</h2><p>${esc(text)}</p><div class="pick">${G.P.map((p,i)=>filter(p,i)?`<button class="${soloAsk.sel.includes(i)?'pri':''}" data-act="sPick" data-i="${i}">${esc(p.name)}${p.alive?'':' (dead)'}${i===G.me?' (you)':''}</button>`:'').join('')}</div><button class="pri" data-act="sPickOk" ${soloAsk.sel.length===n?'':'disabled'}>${soloAsk.sel.length===n?'Confirm':'Choose '+(n-soloAsk.sel.length)+' more'}</button>`);
+  soloAsk.draw=draw;draw()});
+}
+function humanCard(head,roles,text){
+ if(AUTO)return Promise.resolve(true);
+ return new Promise(res=>{soloLock=true;soloAsk={res,card:true};
+  openDlg(`<div style="text-align:center;display:grid;gap:12px"><div class="mute">The Storyteller shows you</div><h2>${esc(head)}</h2>${roles.length?`<div class="row" style="justify-content:center">${roles.map(r=>`<div class="roleCard" style="max-width:200px"><div class="tok" style="--c:${col(r)};--ts:110px;margin:auto;font-size:15px">${R[r].n}</div><div class="mute" style="font-size:14px">${R[r].a}</div></div>`).join('')}</div>`:''}${text?`<div style="font-size:20px;font-weight:700;white-space:pre-line">${esc(text)}</div>`:''}<button class="pri" data-act="sCardOk">Close my eyes</button></div>`)});
+}
+function humanVote(by,on){
+ if(AUTO)return Promise.resolve(chance(.4));
+ return new Promise(res=>{soloLock=true;soloAsk={res,vote:true};const me=G.P[G.me];
+  openDlg(`<div style="text-align:center;display:grid;gap:12px"><div class="mute">${esc(nm(by))} nominates</div><h2>${esc(nm(on))}</h2><p>Do you vote to execute?${me.alive?'':' This uses your ghost vote.'}</p><div class="row" style="justify-content:center"><button class="pri hand" data-act="sVote" data-v="1">Yes, raise my hand</button><button class="hand" data-act="sVote" data-v="0">No</button></div></div>`)});
+}
+const finishAsk=v=>{const a=soloAsk;soloAsk=null;soloLock=false;closeDlg();a&&a.res(v)};
+
+/* --- information (true or false) --- */
+function evText(e){
+ const N=i=>G.P[i]?.name;
+ if(e.k==='oneIsRole')return`One of ${N(e.s[0])} and ${N(e.s[1])} is the ${R[e.role].n}.`;
+ if(e.k==='noOut')return'There are no Outsiders in play.';
+ if(e.k==='evilCount')return`My neighbours ${N(e.s[0])} and ${N(e.s[1])}: ${e.n} evil.`;
+ if(e.k==='pairs')return`There ${e.n===1?'is 1 pair':'are '+e.n+' pairs'} of evil players sitting together.`;
+ if(e.k==='demon')return`I checked ${N(e.s[0])} and ${N(e.s[1])}: ${e.yes?'YES, one of them is the Demon.':'no Demon there.'}`;
+ if(e.k==='isRole')return`${N(e.s[0])} ${e.how==='exec'?'was executed as':'is'} the ${R[e.role].n}.`;
+ return'';
+}
+function livingNbrs(i){const n=G.P.length;let l=null,r=null;
+ for(let k=1;k<n;k++){const j=(i-k+n)%n;if(G.P[j].alive){l=j;break}}
+ for(let k=1;k<n;k++){const j=(i+k)%n;if(G.P[j].alive){r=j;break}}
+ return[l,r].filter((x,k,a)=>x!=null&&x!==i&&a.indexOf(x)===k)}
+function makeInfo(i,role,arg){
+ const p=G.P[i],ok=works(p),O=others(i);
+ const pairOf=(t)=>{const y=rnd(O.filter(k=>k!==t));return shuffle([t,y])};
+ if(role==='washerwoman'){const tf=O.filter(k=>team(G.P[k])==='townsfolk');
+  if(ok&&tf.length){const t=rnd(tf);return{k:'oneIsRole',s:pairOf(t),role:G.P[t].role}}
+  return{k:'oneIsRole',s:shuffle(O).slice(0,2),role:rnd(IDS.filter(x=>R[x].t==='townsfolk'))}}
+ if(role==='librarian'){const os=O.filter(k=>team(G.P[k])==='outsider');
+  if(ok){if(!os.length)return{k:'noOut'};const t=rnd(os);return{k:'oneIsRole',s:pairOf(t),role:G.P[t].role}}
+  return chance(.3)?{k:'noOut'}:{k:'oneIsRole',s:shuffle(O).slice(0,2),role:rnd(IDS.filter(x=>R[x].t==='outsider'))}}
+ if(role==='investigator'){const ms=O.filter(k=>team(G.P[k])==='minion');
+  if(ok&&ms.length){const t=rnd(ms);return{k:'oneIsRole',s:pairOf(t),role:G.P[t].role}}
+  return{k:'oneIsRole',s:shuffle(O.filter(k=>!isEvilP(G.P[k]))).slice(0,2),role:rnd(IDS.filter(x=>R[x].t==='minion'))}}
+ if(role==='chef'){let c=0;const n=G.P.length;const ev=G.P.map(regEvil);for(let k=0;k<n;k++)if(ev[k]&&ev[(k+1)%n])c++;
+  return{k:'pairs',n:ok?c:(c+1+Math.floor(Math.random()*2))%3}}
+ if(role==='empath'){const nb=livingNbrs(i);const c=nb.filter(k=>regEvil(G.P[k])).length;
+  return{k:'evilCount',s:nb,n:ok?c:(c+1+Math.floor(Math.random()*Math.max(1,nb.length)))%(nb.length+1)}}
+ if(role==='fortuneteller'){const s=arg;const y=s.some(k=>regDemon(G.P[k]));return{k:'demon',s,yes:ok?y:chance(.5)}}
+ if(role==='undertaker'){const t=arg;return{k:'isRole',s:[t],role:ok?G.P[t].role:rnd(IDS),how:'exec'}}
+ if(role==='ravenkeeper'){const t=arg;return{k:'isRole',s:[t],role:ok?G.P[t].role:rnd(IDS)}}
+}
+function infoCard(e){
+ if(e.k==='oneIsRole')return['One of these players is',[e.role],`${nm(e.s[0])} or ${nm(e.s[1])}`];
+ if(e.k==='noOut')return['No Outsiders are in play',[],'0'];
+ if(e.k==='pairs')return['Pairs of evil neighbours',[],String(e.n)];
+ if(e.k==='evilCount')return['Your living neighbours',[],`${e.s.map(nm).join(' and ')}\n${e.n} evil`];
+ if(e.k==='demon')return['Fortune Teller',[],e.yes?'Yes: one of them is the Demon':'No'];
+ if(e.k==='isRole')return[e.how==='exec'?'This character was executed':'This player is',[e.role],nm(e.s[0])];
+}
+async function learn(i,role,arg){
+ const e=makeInfo(i,role,arg);if(!e)return;e.night=G.night;
+ G.P[i].known.push(e);
+ if(i===G.me){const[h,r,t]=infoCard(e);await humanCard(h,r,t)}
+}
+
+/* --- bot reasoning --- */
+function claimsOf(role){return G.P.map((p,k)=>k).filter(k=>G.P[k].claim===role)}
+function computeSus(i){
+ const me=G.P[i],n=G.P.length;
+ if(isEvilP(me))return threat(i);
+ let trust=G.P.map(p=>p.diedAtNight?1.2:.5),s;
+ for(let pass=0;pass<2;pass++){
+  s=new Array(n).fill(0);
+  const apply=(e,w)=>{
+   if(e.k==='oneIsRole'){const evil=['minion','demon'].includes(R[e.role].t);e.s.forEach(k=>{s[k]+=evil?3*w:-1*w;if(G.P[k].claim===e.role)s[k]-=2*w})}
+   else if(e.k==='evilCount'){const d=e.n===0?-3:e.n===2?4:1.5;e.s.forEach(k=>s[k]+=d*w)}
+   else if(e.k==='demon')e.s.forEach(k=>s[k]+=(e.yes?2.5:-1.5)*w);
+   else if(e.k==='isRole'){const evil=['minion','demon'].includes(R[e.role].t);s[e.s[0]]+=(evil?12:-3)*w}
+   else if(e.k==='noOut')G.P.forEach((p,k)=>{if(p.claim&&R[p.claim].t==='outsider')s[k]+=5*w});
+  };
+  me.known.forEach(e=>apply(e,1.5));
+  G.ev.forEach(e=>{if(e.by!==i)apply(e,trust[e.by])});
+  const roles={};G.P.forEach((p,k)=>{if(p.claim)(roles[p.claim]=roles[p.claim]||[]).push(k)});
+  for(const r in roles){if(r===bel(me))roles[r].forEach(k=>{if(k!==i)s[k]+=6});else if(roles[r].length>1)roles[r].forEach(k=>s[k]+=2.5)}
+  G.P.forEach((p,k)=>{if(G.day>=2&&!p.claim)s[k]+=1});
+  G.acc.forEach(a=>{if(a.by!==i)s[a.on]+=.5*trust[a.by]});
+  if(bel(me)==='fortuneteller')me.known.filter(e=>e.k==='demon'&&e.yes).forEach(()=>{});
+  trust=s.map((v,k)=>G.P[k].diedAtNight?1.2:Math.min(1,Math.max(.05,.9-v/5)));
+ }
+ s[i]=-99;return s;
+}
+function threat(i){
+ const s=G.P.map((p,k)=>{if(k===i)return-99;if(isEvilP(p))return-50;
+  let v=Math.random();if(p.claim&&INFO_ROLES.includes(p.claim))v+=3;
+  v+=G.acc.filter(a=>a.by===k&&isEvilP(G.P[a.on])).length*2;
+  v+=G.ev.filter(e=>e.by===k&&e.s&&e.s.some(x=>isEvilP(G.P[x]))&&(e.k!=='oneIsRole'||['minion','demon'].includes(R[e.role].t)||e.k==='demon'&&e.yes)).length*2;
+  return v});
+ return s;
+}
+const topOf=(s,f=()=>true)=>{let b=-1,bv=-1e9;s.forEach((v,k)=>{if(f(G.P[k],k)&&v>bv){bv=v;b=k}});return[b,bv]};
+
+/* --- bot claims and bluffs --- */
+function evilClaim(i){
+ const p=G.P[i],claimed=new Set(G.P.map(q=>q.claim).filter(Boolean));
+ let pool;
+ if(p.role==='imp')pool=G.bluffs.filter(r=>!claimed.has(r));
+ else if(p.role==='spy')pool=IDS.filter(r=>['townsfolk','outsider'].includes(R[r].t)&&r!=='drunk'&&!G.P.some(q=>q.role===r||q.fake===r)&&!claimed.has(r));
+ else pool=IDS.filter(r=>R[r].t==='townsfolk'&&!claimed.has(r));
+ if(!pool.length)pool=IDS.filter(r=>R[r].t==='townsfolk');
+ const nonInfo=pool.filter(r=>!INFO_ROLES.includes(r));
+ return chance(.55)&&nonInfo.length?rnd(nonInfo):rnd(pool);
+}
+function fakeInfo(i,role){
+ const good=others(i,q=>!isEvilP(q)),mt=mates(i),O=others(i);
+ if(role==='washerwoman'||role==='librarian'){const t=role==='washerwoman'?'townsfolk':'outsider';const m=rnd(mt);
+  if(m!=null&&chance(.5))return{k:'oneIsRole',s:shuffle([m,rnd(good)]),role:rnd(IDS.filter(x=>R[x].t===t))};
+  return{k:'oneIsRole',s:shuffle(good).slice(0,2),role:rnd(IDS.filter(x=>R[x].t===t))}}
+ if(role==='investigator')return{k:'oneIsRole',s:shuffle(good).slice(0,2),role:rnd(IDS.filter(x=>R[x].t==='minion'))};
+ if(role==='chef')return{k:'pairs',n:rnd([0,0,1])};
+ if(role==='empath'){const nb=livingNbrs(i);return{k:'evilCount',s:nb,n:Math.min(nb.length,nb.filter(k=>!isEvilP(G.P[k])).length?rnd([0,1,1]):0)}}
+ if(role==='fortuneteller'){const s=shuffle(O.filter(k=>G.P[k].alive)).slice(0,2);return{k:'demon',s,yes:s.some(k=>!isEvilP(G.P[k]))&&chance(.4)}}
+ if(role==='undertaker'&&G.lastExec!=null){const t=G.P[G.lastExec];return{k:'isRole',s:[G.lastExec],role:isEvilP(t)?rnd(IDS.filter(x=>R[x].t==='townsfolk')):t.role,how:'exec'}}
+ return null;
+}
+const CLAIM_LINES=['I\'m the {r}.','Okay, I\'ll go: I\'m the {r}.','For the record, I\'m the {r}.','I can say it now: I\'m the {r}.'];
+function botClaimTurn(i){
+ const p=G.P[i];
+ if(!p.claim){
+  const role=isEvilP(p)?evilClaim(i):bel(p);
+  const info=INFO_ROLES.includes(role);
+  const want=G.day>=2||(info?chance(.8):chance(isEvilP(p)?.5:.45))||role==='saint';
+  if(!want)return false;
+  p.claim=role;
+  if(isEvilP(p)){p.fakeRole=role;}
+  say(i,rnd(CLAIM_LINES).replace('{r}',R[role].n)+(role==='saint'?' Please don\'t execute me.':''),'claim');
+ }
+ // share information
+ if(isEvilP(p)){
+  const role=p.claim;if(!INFO_ROLES.includes(role))return true;
+  const firstOnly=['washerwoman','librarian','investigator','chef'].includes(role);
+  if(firstOnly&&p.fakeShared)return true;
+  if(!firstOnly&&p.fakeNight===G.night)return true;
+  const e=fakeInfo(i,role);p.fakeShared=true;p.fakeNight=G.night;
+  if(e){e.by=i;e.night=G.night;G.ev.push(e);say(i,evText(e))}
+ }else{
+  while(p.shared<p.known.length){const e={...p.known[p.shared++],by:i};G.ev.push(e);say(i,evText(e))}
+ }
+ return true;
+}
+
+/* --- night --- */
+async function soloNight(){
+ G.phase='night';G.deathsTonight=[];G.P.forEach(p=>{p.poisoned=false;p.safe=false;p.diedTonight=false});soloDraw();
+ sys(`Night ${G.night} falls. Everyone closes their eyes.`,'phase');await sleep(500);
+ const first=G.night===1,me=G.P[G.me];
+ if(first){
+  const evil=G.P.map((p,k)=>k).filter(k=>isEvilP(G.P[k]));
+  const dem=evil.filter(k=>G.P[k].role==='imp'),mins=evil.filter(k=>team(G.P[k])==='minion');
+  if(isEvilP(me)){
+   if(me.role==='imp'){await humanCard('These are your minions',[],mins.map(nm).join(', ')||'none');await humanCard('These characters are not in play',G.bluffs,'Claim one of these to hide.')}
+   else await humanCard('This is the Demon',[],dem.map(nm).join(', ')+(mins.length>1?'\nYour fellow Minions: '+mins.filter(k=>k!==G.me).map(nm).join(', '):''));
+  }
+ }
+ const has=r=>G.P.map((p,k)=>k).filter(k=>bel(G.P[k])===r);
+ const act=async(r,fn)=>{for(const k of has(r))await fn(k)};
+ // Poisoner
+ await act('poisoner',async k=>{const p=G.P[k];if(!p.alive)return;let t;
+  if(k===G.me)[t]=await humanPick('Poisoner','Choose a player to poison tonight and tomorrow.',1,q=>q.alive);
+  else{const th=threat(k);[t]=topOf(th,q=>q.alive);if(first)t=rnd(others(k,q=>!isEvilP(q)&&q.alive))}
+  if(t!=null&&p.role==='poisoner'&&!p.poisoned)G.P[t].poisoned=true});
+ if(first){
+  await act('spy',async k=>{if(k===G.me)await spyView()});
+  for(const r of['washerwoman','librarian','investigator','chef','empath'])await act(r,async k=>{if(G.P[k].alive)await learn(k,r)});
+  await act('fortuneteller',ftTurn);
+  await act('butler',butlerTurn);
+ }else{
+  await act('monk',async k=>{const p=G.P[k];if(!p.alive)return;let t;
+   if(k===G.me)[t]=await humanPick('Monk','Choose a player (not yourself) to protect from the Demon tonight.',1,(q,j)=>q.alive&&j!==G.me);
+   else{const s=computeSus(k);const cand=others(k,q=>q.alive);t=cand.sort((a,b)=>(s[a]-(G.P[a].claim&&INFO_ROLES.includes(G.P[a].claim)?3:0))-(s[b]-(G.P[b].claim&&INFO_ROLES.includes(G.P[b].claim)?3:0)))[0]}
+   if(t!=null&&works(p))G.P[t].safe=true});
+  await act('imp',impTurn);
+  for(const k of has('ravenkeeper')){const p=G.P[k];if(p.diedTonight){let t;
+   if(k===G.me)[t]=await humanPick('Ravenkeeper','You died tonight. Choose a player to learn their character.',1,(q,j)=>j!==G.me);
+   else{const s=computeSus(k);[t]=topOf(s)}
+   await learn(k,'ravenkeeper',t)}}
+  if(G.lastExec!=null)await act('undertaker',async k=>{if(G.P[k].alive)await learn(k,'undertaker',G.lastExec)});
+  await act('empath',async k=>{if(G.P[k].alive)await learn(k,'empath')});
+  await act('fortuneteller',ftTurn);
+  await act('butler',butlerTurn);
+  await act('spy',async k=>{if(k===G.me&&G.P[k].alive)await spyView()});
+ }
+ if(soloCheckWin())return;
+ await soloDay();
+}
+async function spyView(){await humanCard('The grimoire',[],G.P.map(p=>`${p.name}: ${R[p.role].n}${p.role==='drunk'?' (thinks '+R[p.fake].n+')':''}${p.poisoned?' · poisoned':''}${p.alive?'':' · dead'}`).join('\n'))}
+async function ftTurn(k){const p=G.P[k];if(!p.alive)return;let s;
+ if(k===G.me)s=await humanPick('Fortune Teller','Choose two players. You learn whether either is the Demon.',2,q=>true);
+ else{const su=computeSus(k);const c=others(k,q=>q.alive).sort((a,b)=>su[b]-su[a]+Math.random()-.5);const prev=new Set(p.known.filter(e=>e.k==='demon').flatMap(e=>e.s));s=[...c.filter(x=>!prev.has(x)),...c].slice(0,2)}
+ if(s.length===2)await learn(k,'fortuneteller',s)}
+async function butlerTurn(k){const p=G.P[k];if(!p.alive)return;let t;
+ if(k===G.me)[t]=await humanPick('Butler','Choose your Master (not yourself). Tomorrow you may only vote if they vote too.',1,(q,j)=>j!==G.me);
+ else{const s=computeSus(k);t=others(k,q=>q.alive).sort((a,b)=>s[a]-s[b])[0]}
+ p.master=t}
+async function impTurn(k){
+ const p=G.P[k];if(!p.alive||p.role!=='imp')return;let t;
+ if(k===G.me)[t]=await humanPick('Imp','Choose a player to kill. Choose yourself to pass the Imp to a Minion.',1,q=>q.alive);
+ else{
+  const s=threat(k);const sus=G.P.map((q,j)=>j).filter(j=>!isEvilP(G.P[j])&&G.P[j].alive).map(j=>computeSusFor(j)[k]||0);
+  const hot=sus.length&&sus.filter(v=>v>=4).length>=Math.max(2,sus.length/2);
+  const liveMins=mates(k).filter(j=>G.P[j].alive);
+  if(hot&&liveMins.length&&chance(.35))t=k;
+  else{[t]=topOf(s,(q,j)=>q.alive&&!isEvilP(q)&&!q.survived&&!(q.claim==='soldier'&&chance(.6)))}
+ }
+ if(t==null||t<0){let c=others(k,q=>q.alive&&!isEvilP(q)&&!q.survived);if(!c.length)c=others(k,q=>q.alive&&isEvilP(q));if(!c.length)c=others(k,q=>q.alive);if(!c.length)return;t=rnd(c)}
+ if(t===k){killAtNight(k);const m=mates(k).filter(j=>G.P[j].alive);if(m.length){const sw=m.find(j=>G.P[j].role==='scarletwoman');const nu=sw!=null?sw:rnd(m);G.P[nu].role='imp';if(nu===G.me)await humanCard('You are',['imp'],'The Imp passed the Demon to you.')}return}
+ const v=G.P[t];
+ if(v.safe||(v.role==='soldier'&&works(v))){v.survived=true;return}
+ if(v.role==='mayor'&&works(v)&&chance(.6)){const alt=others(t,(q,j)=>q.alive&&q.role!=='imp'&&j!==k);if(alt.length){killAtNight(rnd(alt));return}}
+ killAtNight(t);
+}
+function computeSusFor(j){return computeSus(j)}
+function killAtNight(t){const p=G.P[t];if(!p.alive)return;p.alive=false;p.diedAtNight=true;p.diedTonight=true;G.deathsTonight.push(t)}
+
+/* --- day --- */
+async function soloDay(){
+ G.phase='day';G.day=G.night;G.block=null;G.execToday=null;G.noms=0;G.P.forEach(p=>{p.nomBy=false;p.nomOn=false});
+ sys(`Day ${G.day}. ${G.deathsTonight.length?G.deathsTonight.map(nm).join(' and ')+' died in the night.':'Nobody died in the night.'}`,'phase');
+ G.deathsTonight.forEach(k=>{if(k===G.me)sys('You are dead, but you can still talk, and you keep one ghost vote.')});
+ soloDraw();await sleep(600);
+ soloBusy=true;soloDraw();
+ const order=shuffle(G.P.map((p,k)=>k).filter(k=>G.P[k].bot));
+ for(const k of order){if(botClaimTurn(k))await sleep(450)}
+ for(const k of shuffle(order)){const p=G.P[k];if(!p.alive||!chance(.45))continue;const s=computeSus(k);const[t,v]=topOf(s,q=>q.alive);if(t>=0&&v>=2){G.acc.push({by:k,on:t});say(k,rnd(['I don\'t trust {n}.','Something is off about {n}.','{n} is my top suspect.','I\'d look hard at {n} today.']).replace('{n}',nm(t)),'acc');await sleep(400)}}
+ // a confident Slayer bot takes its shot
+ for(const k of order){const p=G.P[k];if(!p.alive||bel(p)!=='slayer'||p.slayerUsed||G.day<2)continue;const s=computeSus(k);const[t,v]=topOf(s,q=>q.alive);if(v>=4){await slayerShot(k,t);if(G.stage!=='play')return}}
+ if(AUTO){soloBusy=false;for(let k=0;k<4&&G.stage==='play'&&G.phase==='day';k++)await botNominate();if(G.stage==='play'&&G.phase==='day')await endDay(false);return}
+ soloBusy=false;sys('Talk, claim and accuse, then nominate. Bots nominate when you press "Let the town nominate".','hint');soloDraw();
+}
+async function slayerShot(k,t){
+ const p=G.P[k];p.slayerUsed=true;say(k,`I'm the Slayer, and I shoot ${nm(t)}!`,'claim');if(!p.claim)p.claim='slayer';await sleep(500);
+ const v=G.P[t];
+ if(p.role==='slayer'&&works(p)&&(v.role==='imp'||(v.role==='recluse'&&chance(.3)))){sys(`${nm(t)} dies!`,'death');await die(t,'slain');}
+ else sys('Nothing happens.');
+ soloDraw();soloCheckWin();
+}
+async function die(t,how){
+ const v=G.P[t],before=alivePs().length;v.alive=false;
+ if(v.role==='imp'&&how!=='night'){
+  const sw=G.P.findIndex(q=>q.role==='scarletwoman'&&q.alive&&works(q));
+  if(sw>=0&&before>=5){G.P[sw].role='imp';if(sw===G.me)await humanCard('You are',['imp'],'The Demon died. You are the Imp now.')}
+ }
+}
+function threshold(){return Math.ceil(alivePs().length/2)}
+async function runNomination(by,on){
+ const P=G.P;P[by].nomBy=true;P[on].nomOn=true;G.noms++;
+ sys(`${nm(by)} nominates ${nm(on)}.`,'nom');await sleep(400);
+ const v=P[on];
+ if(v.role==='virgin'&&!v.virginUsed){v.virginUsed=true;
+  if(works(v)&&team(P[by])==='townsfolk'){sys(`${nm(by)} is executed on the spot! (${nm(on)} is the Virgin.)`,'death');await die(by,'exec');G.execToday=by;soloDraw();if(soloCheckWin())return;sys('That ends the day.');soloDraw();await endDay(true);return}
+ }
+ if(v.bot){if(!v.claim)botClaimTurn(on);else say(on,rnd(['I\'m the {r}, I promise.','You\'re making a mistake. I\'m the {r}.','Remember, I\'m the {r}.']).replace('{r}',R[v.claim].n))}
+ await sleep(400);
+ // votes clockwise from the nominee's left
+ const yes=[],n=P.length;let humanYes=null;
+ const order=Array.from({length:n},(_,k)=>(on+1+k)%n);
+ if(order.includes(G.me)&&(P[G.me].alive||P[G.me].ghost))humanYes=await humanVote(by,on);
+ const sCache={};
+ const decide=j=>{
+  const q=P[j];if(!q.alive&&!q.ghost)return false;
+  if(j===G.me)return humanYes;
+  if(isEvilP(q)){if(isEvilP(P[on]))return false;const th=threat(j)[on];const live=!q.alive;if(live)return yes.length+1>=threshold()&&chance(.7);return th>=2||chance(.45)}
+  const s=sCache[j]||(sCache[j]=computeSus(j));const top=Math.max(...s.filter((x,k)=>P[k].alive));
+  const late=alivePs().length<=5;const want=s[on]>=(late?.3:1.2)&&s[on]>=top*.6;
+  if(!q.alive)return want&&s[on]>=4&&alivePs().length<=6;
+  if(bel(q)==='butler'&&works(q)&&q.master!=null&&q.master!==j){return want&&decide(q.master)}
+  return want;
+ };
+ for(const j of order){const y=decide(j);if(y){yes.push(j);if(!P[j].alive)P[j].ghost=false}}
+ const c=yes.length,need=threshold();
+ let res;
+ if(c>=need&&(!G.block||c>G.block.votes)){G.block={i:on,votes:c};res=`${nm(on)} is on the block.`}
+ else if(G.block&&c===G.block.votes&&c>=need){G.block={i:null,votes:c};res='A tie: nobody is on the block.'}
+ else res=c>=need?`Not enough to beat ${G.block.votes}.`:`Not enough votes (needed ${need}).`;
+ sys(`${c} vote${c===1?'':'s'}${c?': '+yes.map(nm).join(', '):''}. ${res}`,'vote');soloDraw();
+}
+async function botNominate(){
+ const P=G.P;let best=null;
+ for(let k=0;k<P.length;k++){const p=P[k];if(!p.bot||!p.alive||p.nomBy)continue;
+  const s=isEvilP(p)?threat(k):computeSus(k);
+  const[t,v]=topOf(s,(q,j)=>q.alive&&!q.nomOn&&j!==k);
+  if(t<0)continue;
+  const late=alivePs().length<=5;const bar=isEvilP(p)?(late?1:3.2):(late?.3:(G.day===1?2.2:1.6));
+  const sc=v-(G.block&&G.block.i!=null&&!isEvilP(p)?(computeSus(k)[G.block.i]>=v?5:0):0);
+  if(v>=bar&&sc>=bar&&(!best||sc>best.v))best={k,t,v:sc};
+ }
+ if(!best)return false;
+ await runNomination(best.k,best.t);return true;
+}
+async function endDay(skipExec){
+ if(!skipExec){
+  if(G.block&&G.block.i!=null){const t=G.block.i;sys(`${nm(t)} is executed.`,'death');G.execToday=t;(G.exLog=G.exLog||[]).push(isEvilP(G.P[t])?1:0);await die(t,'exec');
+   if(G.P[t].role==='saint'&&works(G.P[t])){soloOver('evil','The Saint was executed.');return}}
+  else{sys('Nobody is executed today.');
+   const m=G.P.find(p=>p.role==='mayor'&&p.alive&&works(p));if(m&&alivePs().length===3){soloOver('good','Three players were left, no one was executed, and the Mayor lives.');return}}
+ }
+ if(soloCheckWin())return;
+ G.lastExec=G.execToday;G.night++;soloDraw();
+ await soloNight();
+}
+function soloCheckWin(){
+ if(G.stage!=='play')return true;
+ const demon=G.P.some(p=>p.role==='imp'&&p.alive);
+ if(!demon){soloOver('good','The Demon is dead.');return true}
+ if(alivePs().length<=2){soloOver('evil','Only two players are left and the Demon is one of them.');return true}
+ if(alivePs().every(isEvilP)){soloOver('evil','Only evil players are left alive.');return true}
+ return false;
+}
+function soloOver(w,why){if(SOLO_FAST)setTimeout(()=>window.__done&&window.__done(),0);if(SOLO_FAST)window.__last={w,days:G.day,P:G.P.map(p=>({role:p.role,alive:p.alive,claim:p.claim})),exec:G.chat.filter(m=>m.kind==='death'&&/executed/.test(m.text)).map(m=>m.text),ex:G.exLog||[]};G.stage='over';G.winner=w;G.why=why;soloBusy=false;sys(`${w==='good'?'Good':'Evil'} wins! ${why}`,'end');soloDraw()}
+
+/* --- solo UI --- */
+window.__G=()=>G;window.__sim=async(n,count)=>{const out=[];for(let g=0;g<n;g++){SO.count=count||[5,7,8,10,12,15][g%6];soloDeal();const done=new Promise(r=>{window.__done=r});soloNight();await done;out.push(window.__last)}return out};
+function soloBoot(){
+ document.title='Grimoire · solo';
+ $('.brand span').textContent='Solo game against bots · Trouble Brewing';
+ soloDraw();
+}
+function soloTopBar(){
+ const pill=$('#phasePill');pill.hidden=!G;if(G)pill.textContent=G.stage==='over'?'Game over':(G.phase==='night'?'Night ':'Day ')+(G.phase==='night'?G.night:G.day);
+ document.body.className=G&&G.phase==='day'&&G.stage==='play'?'day':'night';
+ $('#topActs').innerHTML=`${G?'<button data-act="sNew">New solo game</button>':''}<a href="${QS.has('solo')?esc(location.pathname):'#grimoire'}" style="display:inline-flex;align-items:center;min-height:44px;padding:8px 14px;border-radius:10px;border:1px solid var(--line);color:inherit;text-decoration:none">Storyteller mode</a>`;
+}
+function soloDraw(){
+ if(MODE!=='solo'||AUTO)return;soloTopBar();
+ if(!G){$('#app').innerHTML=`<div class="pl"><section class="card" style="display:grid;gap:14px"><h2>Solo game</h2>
+  <p style="margin:0">The app is the Storyteller. You get a random character, good or evil, and bots fill the other seats. They claim characters, share (or fake) what they learn, accuse, nominate and vote.</p>
+  <label class="mute">Your name<input id="soName" value="${esc(SO.name)}" maxlength="20" placeholder="You"></label>
+  <div class="stepper"><button data-act="sCount" data-d="-1" aria-label="Fewer players">−</button><output>${SO.count}</output><button data-act="sCount" data-d="1" aria-label="More players">+</button><span class="mute">players including you</span></div>
+  <button class="pri" data-act="sStart">Deal me in</button>
+  <p class="mute" style="font-size:14px;margin:0">In solo games, evil players always learn who their teammates are, whatever the player count.</p></section></div>`;return}
+ const P=G.P,me=P[G.me],over=G.stage==='over',meEvil=isEvilP(me);
+ const showRole=(p,k)=>over||k===G.me||(meEvil&&isEvilP(p))||(me.role==='spy'&&me.alive);
+ const seat=(p,k)=>{const r=k===G.me?bel(p):p.role;const vis=showRole(p,k);
+  return`<div class="seat ${p.alive?'':'dead'}" style="cursor:default"><span class="tok" style="--c:${vis?col(r):'#7a6a58'}"><span><span class="fu">${vis?R[r].n+(over&&p.role==='drunk'?'<br><small>(Drunk)</small>':''):'?'}</span><span class="sh">${vis?R[r].s:'?'}</span></span>${!p.alive&&p.ghost?'<span class="vdot"></span>':''}</span><span class="nm">${k===G.me?'★ ':''}${esc(p.name)}</span><span class="rms">${p.claim&&!(over&&p.claim===p.role)?`<span class="rm" style="--c:#5a4a3a">claims ${R[p.claim].n}</span>`:''}${G.block&&G.block.i===k&&!over?'<span class="rm" style="--c:var(--acc)">on the block</span>':''}</span></div>`};
+ const al=alivePs().length;
+ const chat=G.chat.map(m=>m.i<0?`<div class="msg ${m.kind}">${esc(m.text)}</div>`:`<div class="msg ${m.kind}"><b>${esc(nm(m.i))}${m.i===G.me?' (you)':''}:</b> ${esc(m.text)}</div>`).join('');
+ const canAct=!over&&G.phase==='day'&&!soloBusy&&!soloAsk;
+ let acts='';
+ if(over)acts=`<div class="banner" style="font-size:18px;text-align:center">${G.winner==='good'?'Good':'Evil'} wins · you were ${meEvil?'evil':'good'}: ${G.winner===(meEvil?'evil':'good')?'you win!':'you lose.'}</div><button class="pri" data-act="sNew">Play again</button>`;
+ else if(G.phase==='night')acts=`<p class="mute" style="margin:0">Night ${G.night}: the town sleeps…</p>`;
+ else if(soloBusy)acts=`<p class="mute" style="margin:0">The town is talking…</p>`;
+ else acts=`<div class="row">
+  <button data-act="sClaim">Claim a character</button>
+  <button data-act="sAccuse">Accuse</button>
+  ${me.alive&&!me.nomBy?'<button data-act="sNominate">Nominate</button>':''}
+  ${me.alive&&bel(me)==='slayer'&&!me.slayerUsed?'<button data-act="sSlay">Slayer shot</button>':''}
+  <button data-act="sBots">Let the town nominate</button>
+  <button class="pri" data-act="sEnd">End the day${G.block&&G.block.i!=null?' (execute '+esc(nm(G.block.i))+')':''}</button></div>`;
+ $('#app').innerHTML=`<div class="game">
+ <section class="board"><div id="circle">${P.map(seat).join('')}
+  <div class="mid"><div class="ph">${over?(G.winner==='good'?'Good wins':'Evil wins'):(G.phase==='night'?'Night '+G.night:'Day '+G.day)}</div>
+  <div class="st">${al} alive · ${Math.ceil(al/2)} to execute</div>
+  <div class="bl">You are the ${R[bel(me)].n}${meEvil?' (evil)':''}${me.alive?'':' · dead'}</div>
+  ${over?`<div class="bl">${esc(G.why)}</div>`:''}</div></div></section>
+ <aside class="side"><div class="pane"><div id="chat" class="chat">${chat}</div>${acts}
+ <details><summary class="mute">Your character and notes</summary><div class="hint" style="margin-top:8px"><b>${R[bel(me)].n}</b>: ${R[bel(me)].a}<br><br>${esc(HOW[bel(me)]||'')}${meEvil&&me.role==='imp'?'<br><br>Bluffs: '+G.bluffs.map(b=>R[b].n).join(', '):''}${me.known.length?'<br><br><b>What you learned</b><br>'+me.known.map(e=>'Night '+e.night+': '+esc(evText(e))).join('<br>'):''}</div></details>
+ </div></aside></div>`;
+ layout();
+ const c=$('#chat');if(c)c.scrollTop=c.scrollHeight;
+}
+function soloPicker(title,filter,cb){pickCb=cb;openDlg(`<h2>${esc(title)}</h2><div class="pick">${G.P.map((p,i)=>filter(p,i)?`<button data-act="pick" data-i="${i}">${esc(p.name)}${p.claim?`<br><small class="mute">claims ${R[p.claim].n}</small>`:''}</button>`:'').join('')}</div><button data-act="close">Cancel</button>`)}
+function claimDlg(){
+ const me=G.P[G.me];
+ openDlg(`<h2>Claim a character</h2><p class="mute" style="margin:0">Say which character you are (true or a bluff), and optionally share information. Bots weigh what you say.</p>
+ <label>Character<select id="clRole">${roleOptions(me.claim||bel(me),id=>R[id].t==='townsfolk'||R[id].t==='outsider')}</select></label>
+ <label>Information to share<select id="clKind"><option value="">Just the character</option><option value="oneIsRole">One of two players is a character</option><option value="evilCount">My neighbours: number evil</option><option value="pairs">Chef number</option><option value="demon">Fortune Teller result</option><option value="isRole">A player is (or was executed as) a character</option><option value="noOut">No Outsiders in play</option></select></label>
+ <div class="row"><label style="flex:1">Player A<select id="clA">${G.P.map((p,i)=>`<option value="${i}">${esc(p.name)}</option>`).join('')}</select></label><label style="flex:1">Player B<select id="clB">${G.P.map((p,i)=>`<option value="${i}" ${i===1?'selected':''}>${esc(p.name)}</option>`).join('')}</select></label></div>
+ <div class="row"><label style="flex:1">Character in the info<select id="clR">${roleOptions('washerwoman')}</select></label><label style="flex:1">Number / result<select id="clN"><option value="0">0 / No</option><option value="1">1 / Yes</option><option value="2">2</option></select></label></div>
+ <div class="row"><button class="pri" data-act="sClaimOk">Say it</button><button data-act="close">Cancel</button></div>`);
+}
+Object.assign(A,{
+ sCount(el){SO.count=Math.min(15,Math.max(5,SO.count+ +el.dataset.d));soSave();soloDraw()},
+ sStart(){SO.name=($('#soName').value||'').trim().slice(0,20);soSave();soloDeal();soloDraw();
+  humanCard('You are',[bel(G.P[G.me])],'').then(()=>soloNight())},
+ sNew(){if(soloAsk)return;G=null;soloDraw()},
+ sPick(el){const i=+el.dataset.i,a=soloAsk;if(!a)return;a.sel=a.sel.includes(i)?a.sel.filter(x=>x!==i):[...a.sel,i].slice(-a.n);a.draw()},
+ sPickOk(){if(soloAsk&&soloAsk.sel.length===soloAsk.n)finishAsk(soloAsk.sel)},
+ sCardOk(){finishAsk(true)},
+ sVote(el){finishAsk(el.dataset.v==='1')},
+ sClaim(){claimDlg()},
+ sClaimOk(){const me=G.P[G.me],role=$('#clRole').value,k=$('#clKind').value,a=+$('#clA').value,b=+$('#clB').value,r=$('#clR').value,n=+$('#clN').value;closeDlg();
+  me.claim=role;say(G.me,`I'm the ${R[role].n}.`,'claim');
+  let e=null;
+  if(k==='oneIsRole'&&a!==b)e={k,s:[a,b],role:r};else if(k==='evilCount')e={k,s:[a,b].filter((x,i,arr)=>arr.indexOf(x)===i),n};else if(k==='pairs')e={k,n};else if(k==='demon'&&a!==b)e={k,s:[a,b],yes:n>0};else if(k==='isRole')e={k,s:[a],role:r};else if(k==='noOut')e={k};
+  if(e){e.by=G.me;e.night=G.night;G.ev.push(e);say(G.me,evText(e))}
+  // a bot whose true character you claimed pushes back
+  const real=G.P.findIndex((p,j)=>j!==G.me&&p.bot&&!isEvilP(p)&&bel(p)===role);
+  if(real>=0){if(!G.P[real].claim)G.P[real].claim=role;say(real,`That's not right. I'm the ${R[role].n}.`,'claim')}
+  soloDraw()},
+ sAccuse(){soloPicker('Who do you accuse?',(p,i)=>i!==G.me&&p.alive,i=>{G.acc.push({by:G.me,on:i});say(G.me,`I suspect ${nm(i)}.`,'acc');
+  const v=G.P[i];if(v.bot)say(i,v.claim?`Me? I'm the ${R[v.claim].n}!`:'That\'s a stretch.');soloDraw()})},
+ async sNominate(){soloPicker('Who do you nominate?',(p,i)=>p.alive&&!p.nomOn,async i=>{soloBusy=true;soloDraw();await runNomination(G.me,i);soloBusy=false;soloDraw()})},
+ sSlay(){soloPicker('Slayer: who do you shoot?',(p,i)=>p.alive&&i!==G.me,async i=>{soloBusy=true;soloDraw();await slayerShot(G.me,i);soloBusy=false;soloDraw()})},
+ async sBots(){soloBusy=true;soloDraw();const did=await botNominate();if(!did)sys('Nobody else wants to nominate right now.');if(G.stage==='play'&&G.phase==='day'){soloBusy=false;soloDraw()}},
+ async sEnd(){soloBusy=true;soloDraw();await endDay(false);soloBusy=false;soloDraw()}
+});
+
 function render(){if(MODE!=='host')return;renderTop();S.stage==='game'?renderGame():renderSetup();
  if(pendingSW!=null){const k=pendingSW;pendingSW=null;setTimeout(()=>openDlg(`<h2>The Demon has died</h2><p>Five or more players were alive, so <b>${esc(S.players[k].name)}</b>, the Scarlet Woman, can become the Imp.</p><div class="row"><button class="pri" data-act="swYes" data-i="${k}">Make her the Imp</button><button data-act="close">No, leave her as she is</button></div>`),60)}}
 if(MODE==='host')window.claude?.hot?.snapshot?.(()=>S);
 const start=d=>{
  if(MODE==='player'){playerBoot();return}
+ if(MODE==='solo'){soloBoot();return}
  if(d&&d.v===1&&d.stage)S=d;
  else{try{const x=JSON.parse(localStorage.getItem(KEY)||'null');if(x&&x.v===1)S=x}catch(e){}}
  const f=fresh();for(const k of ['lobby','prompts','inbox','buzz','choices','requests','alerts'])if(S[k]==null)S[k]=f[k];
