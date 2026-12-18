@@ -40,7 +40,7 @@ header{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 8
 .acts{display:flex;flex-wrap:wrap;gap:8px}
 </style>
 <header><div class="hb">
-  <div class="brand"><h1>Grimoire</h1><span>Storyteller companion · Trouble Brewing · unofficial fan tool · v5</span></div>
+  <div class="brand"><h1>Grimoire</h1><span>Storyteller companion · Trouble Brewing · unofficial fan tool · v6</span></div>
   <div id="phasePill" class="phase" hidden></div>
   <div class="acts" id="topActs"></div>
 </div></header>
@@ -178,7 +178,9 @@ body.pnight{--bg:#07050a;--panel:#120d16;--panel2:#1a1320}
 <div id="reveal" role="dialog" aria-label="Card for a player"></div>
 <div id="toast" role="status"></div>
 
-<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <script>
 {
@@ -226,7 +228,26 @@ const CARDS=['You are','One of these players is','This is the Demon','These are 
 const WAKE={poisoner:{n:1,self:true,t:'Choose a player to poison.'},monk:{n:1,self:false,t:'Choose a player to protect from the Demon tonight.'},imp:{n:1,self:true,t:'Choose a player to kill. Choosing yourself passes the Imp to a Minion.'},fortuneteller:{n:2,self:true,t:'Choose two players. You will learn whether either is the Demon.'},butler:{n:1,self:false,t:'Choose your Master for tomorrow.'},ravenkeeper:{n:1,self:true,t:'You died tonight. Choose a player to learn their character.'}};
 const INFO={washerwoman:1,librarian:1,investigator:1,chef:1,empath:1,undertaker:1};
 const PREFIX='botc-grim-';
-const PEERCFG={config:{iceServers:[{urls:['stun:stun.l.google.com:19302','stun:stun1.l.google.com:19302','stun:stun.cloudflare.com:3478']},{urls:['turn:eu-0.turn.peerjs.com:3478','turn:us-0.turn.peerjs.com:3478','turn:eu-0.turn.peerjs.com:3478?transport=tcp','turn:us-0.turn.peerjs.com:3478?transport=tcp'],username:'peerjs',credential:'peerjsp'}]}};
+const FIREBASE_CONFIG={apiKey:"AIzaSyDv3JfyJWQ6BFJ03WQIK4OJ4OnQWNY5uNo",authDomain:"javelin-toss-fe81d.firebaseapp.com",projectId:"javelin-toss-fe81d",storageBucket:"javelin-toss-fe81d.firebasestorage.app",messagingSenderId:"310679295817",appId:"1:310679295817:web:65a93e4940e62a5ae5ac98"};
+const ROOMS='botc_rooms',HEARTBEAT=10000,STALE=30000;
+let fdb=null,fbUid=null,fbReady=null;
+function fbInit(){
+ if(fbReady)return fbReady;
+ fbReady=new Promise((res,rej)=>{
+  if(typeof firebase==='undefined'||!firebase.firestore||!firebase.auth){rej(new Error('nolib'));return}
+  try{if(!firebase.apps.length)firebase.initializeApp(FIREBASE_CONFIG);fdb=firebase.firestore();}catch(e){rej(e);return}
+  const auth=firebase.auth();
+  const un=auth.onAuthStateChanged(u=>{if(u){un();fbUid=u.uid;res(u.uid)}else auth.signInAnonymously().catch(e=>{un();rej(e)})},rej);
+ });
+ fbReady.catch(()=>{fbReady=null});
+ return fbReady;
+}
+function fbMsg(e){const c=e&&(e.code||e.message)||String(e);
+ if(c==='nolib')return"Can't load Firebase here. Open the grimoire from its GitHub Pages address.";
+ if(/permission-denied|insufficient permissions/i.test(c))return'Firebase refused: the Firestore rules need the botc_rooms block added (see the setup steps).';
+ if(/admin-restricted|operation-not-allowed/i.test(c))return'Anonymous sign-in is turned off in the Firebase project.';
+ if(/unavailable|network/i.test(c))return"Can't reach Firebase. Check the internet connection.";
+ return'Firebase error: '+c}
 const QS=new URLSearchParams(location.search);
 const MODE=QS.has('join')?'player':'host';
 const fresh=(keep)=>({v:1,stage:'setup',count:keep?.count||8,names:keep?.names||[],bag:[],players:[],bluffs:[],phase:{k:'night',n:1},done:{},noms:[],block:null,vote:null,execToday:null,lastExec:null,virgin:null,log:[],tab:'night',lobby:keep?.lobby||{code:null,open:false,members:[]},prompts:{},inbox:{},buzz:{},choices:{},requests:[],alerts:keep?.alerts||{mode:'vibrate',decoy:true}});
@@ -645,7 +666,7 @@ document.addEventListener('keydown',e=>{
 });
 
 /* ---------- phones: host side ---------- */
-const H={peer:null,conns:{},status:'off',err:'',tries:0};
+const H={conns:{},seen:{},hb:{},status:'off',err:'',un:[],sent:{}};
 const online=()=>H.status==='open';
 const joinURL=()=>location.origin+location.pathname+'?join='+(S.lobby.code||'');
 const newCode=()=>Array.from({length:4},()=>'ABCDEFGHJKLMNPQRSTUVWXYZ'[Math.floor(Math.random()*24)]).join('');
@@ -656,35 +677,24 @@ function sendCard(i,head,roles,text,quiet){
  S.inbox[i]=[c,...(S.inbox[i]||[])].slice(0,12);if(quiet)S.buzz[i]=(S.buzz[i]||0)+1;else bump(i);
  if(!quiet)log(`Sent to ${p.name}'s phone: ${head||''}${roles&&roles.length?' '+roles.map(r=>R[r]?.n).join(', '):''}${text?' '+text.replace(/\n/g,' / '):''}`);
 }
-function hostOpen(code){
- if(typeof Peer!=='function'){H.status='unavailable';H.err="Phone play can't connect from this page. Host it on the web (for example GitHub Pages) and open it from there.";S.lobby.open=false;save();render();phonesRefresh();return}
- code=code||S.lobby.code||newCode();
- S.lobby.code=code;S.lobby.open=true;save();
- try{H.peer&&H.peer.destroy()}catch(e){}
- H.conns={};H.status='connecting';H.err='';render();phonesRefresh();
- const peer=new Peer(PREFIX+code,PEERCFG);H.peer=peer;clearTimeout(H.slowT);H.slowT=setTimeout(()=>{if(H.peer===peer&&H.status!=='open'){H.err="Can't reach the matchmaking server (0.peerjs.com). This network may block it: try this device on mobile data or a hotspot.";phonesRefresh()}},10000);
- peer.on('open',()=>{H.status='open';H.tries=0;render();phonesRefresh();hostSync()});
- peer.on('error',e=>{
-  if(e&&e.type==='unavailable-id'){H.tries++;if(H.tries<6){H.status='connecting';H.err='Reclaiming code '+code+'…';phonesRefresh();setTimeout(()=>hostOpen(code),4000)}else{H.tries=0;hostOpen(newCode())}return}
-  if(e&&(e.type==='network'||e.type==='server-error'||e.type==='socket-error'||e.type==='socket-closed')){H.status='connecting';H.err='Connection to the matchmaking server dropped. Retrying…';phonesRefresh();setTimeout(()=>{if(S.lobby.open)hostOpen(code)},5000);return}
-  if(e&&e.type==='peer-unavailable')return;
-  H.err='Error: '+String(e&&e.type||e)+(e&&e.message?' ('+e.message+')':'');phonesRefresh();
- });
- peer.on('disconnected',()=>{try{if(!peer.destroyed)peer.reconnect()}catch(e){}});
- peer.on('connection',conn=>{
-  conn.on('open',()=>{
-   const m=conn.metadata||{};const pid=String(m.pid||'').slice(0,48);const name=String(m.name||'').replace(/\s+/g,' ').trim().slice(0,24)||'Player';
-   if(!pid){try{conn.close()}catch(e){}return}
-   if(H.conns[pid]&&H.conns[pid]!==conn){try{H.conns[pid].close()}catch(e){}}
-   H.conns[pid]=conn;memberJoin(pid,name);
-  });
-  conn.on('data',d=>{const pid=Object.keys(H.conns).find(k=>H.conns[k]===conn);if(pid)onPhone(pid,d)});
-  conn.on('close',()=>{for(const k in H.conns)if(H.conns[k]===conn)delete H.conns[k];render();phonesRefresh()});
-  conn.on('error',()=>{});
- });
+async function hostOpen(code){
+ H.status='connecting';H.err='';render();phonesRefresh();
+ let uid;try{uid=await fbInit()}catch(e){H.status='off';H.err=fbMsg(e);S.lobby.open=false;save();render();phonesRefresh();return}
+ try{
+  const coll=fdb.collection(ROOMS);code=code||S.lobby.code||newCode();
+  for(let k=0;k<8;k++){const d=await coll.doc(code).get();if(!d.exists||d.data().host===uid)break;code=newCode()}
+  await coll.doc(code).set({host:uid,open:true,t:firebase.firestore.FieldValue.serverTimestamp()});
+  H.un.forEach(u=>{try{u()}catch(e){}});H.un=[];H.sent={};
+  S.lobby.code=code;S.lobby.open=true;H.room=coll.doc(code);H.status='open';save();
+  H.un.push(H.room.collection('members').onSnapshot(snap=>{snap.docChanges().forEach(ch=>{const id=ch.doc.id,d=ch.doc.data();if(ch.type==='removed')return;if(H.hb[id]!==d.hb){H.hb[id]=d.hb;H.seen[id]=Date.now()}memberJoin(id,String(d.name||'').replace(/\s+/g,' ').trim().slice(0,24)||'Player',true)});refreshConns()},e=>{H.err=fbMsg(e);phonesRefresh()}));
+  H.un.push(H.room.collection('msgs').onSnapshot(snap=>{snap.docChanges().forEach(ch=>{if(ch.type!=='added')return;const d=ch.doc.data();ch.doc.ref.delete().catch(()=>{});if(d&&typeof d.from==='string')onPhone(d.from,d)})},e=>{H.err=fbMsg(e);phonesRefresh()}));
+  clearInterval(H.tick);H.tick=setInterval(refreshConns,5000);
+  render();phonesRefresh();hostSync();
+ }catch(e){H.status='off';H.err=fbMsg(e);render();phonesRefresh()}
 }
-function hostClose(){S.lobby.open=false;save();try{H.peer&&H.peer.destroy()}catch(e){}H.peer=null;H.conns={};H.status='off';render();phonesRefresh()}
-function memberJoin(pid,name){
+function refreshConns(){const now=Date.now(),c={};for(const id in H.seen)if(now-H.seen[id]<STALE)c[id]=true;const ch=JSON.stringify(c)!==JSON.stringify(H.conns);H.conns=c;if(ch){render();phonesRefresh()}}
+function hostClose(){S.lobby.open=false;save();try{H.room&&H.room.update({open:false})}catch(e){}H.un.forEach(u=>{try{u()}catch(e){}});H.un=[];clearInterval(H.tick);H.conns={};H.status='off';render();phonesRefresh()}
+function memberJoin(pid,name,quiet){
  const ex=S.lobby.members.find(m=>m.pid===pid);
  const isNew=!ex;
  if(ex)ex.name=name;else S.lobby.members.push({pid,name});
@@ -700,12 +710,12 @@ function memberJoin(pid,name){
   if(seat){seat.pid=pid;const i=S.players.indexOf(seat);if(!(S.inbox[i]||[]).length)sendCard(i,'You are',[believed(seat)],'',true)}
  }
  if(isNew)toast(`${name} joined on their phone`);
- save();render();phonesRefresh();
+ if(isNew||(ex&&ex.name!==name)||!quiet){save();render();phonesRefresh()}else hostSync();
 }
 function onPhone(pid,d){
  if(!d||typeof d!=='object')return;
  const seat=S.stage==='game'?S.players.findIndex(p=>p.pid===pid):-1;
- if(d.t==='hello'){hostSync();return}
+ if(d.t==='hello'){H.sent[pid]='';hostSync();return}
  if(seat<0)return;
  const P=S.players,me=P[seat],ok=x=>Number.isInteger(x)&&x>=0&&x<P.length;
  if(d.t==='choice'){
@@ -727,7 +737,7 @@ function onPhone(pid,d){
  save();render();
 }
 let syncT=null;
-function hostSync(){if(MODE!=='host'||!online())return;clearTimeout(syncT);syncT=setTimeout(()=>{for(const pid in H.conns){try{H.conns[pid].send(viewFor(pid))}catch(e){}}},40)}
+function hostSync(){if(MODE!=='host'||!online()||!H.room)return;clearTimeout(syncT);syncT=setTimeout(()=>{for(const m of S.lobby.members){const v=JSON.stringify(viewFor(m.pid));if(H.sent[m.pid]===v)continue;H.sent[m.pid]=v;H.room.collection('views').doc(m.pid).set(JSON.parse(v)).catch(e=>{H.sent[m.pid]='';H.err=fbMsg(e);phonesRefresh()})}},150)}
 function viewFor(pid){
  const g=S.stage==='game',seat=g?S.players.findIndex(p=>p.pid===pid):-1;
  const town=g?S.players.map(p=>({name:p.name,dead:p.dead,vote:p.vote})):[];
@@ -761,19 +771,11 @@ function lobbyHTML(inSetup){
 let phonesOpen=false,diag=null;
 async function runDiag(){
  const out=[];const set=(k,v)=>{const r=out.find(x=>x[0]===k);if(r)r[1]=v;else out.push([k,v]);diag=out.slice();phonesRefresh()};
- set('PeerJS library loaded',typeof Peer==='function'?'yes':'NO: the script from cdn.jsdelivr.net was blocked');
- set('Reach 0.peerjs.com (web page)','testing…');
- try{const r=await fetch('https://0.peerjs.com/',{cache:'no-store'});set('Reach 0.peerjs.com (web page)',r.ok?'yes':'answered '+r.status)}catch(e){set('Reach 0.peerjs.com (web page)','NO: '+e.message)}
- set('Live link to 0.peerjs.com (WebSocket)','testing…');
- await new Promise(res=>{let done=false;const fin=v=>{if(done)return;done=true;set('Live link to 0.peerjs.com (WebSocket)',v);try{ws.close()}catch(e){}res()};
-  const id='botc-test-'+Math.random().toString(36).slice(2,10);let ws;
-  try{ws=new WebSocket(`wss://0.peerjs.com/peerjs?key=peerjs&id=${id}&token=${Math.random().toString(36).slice(2)}`)}catch(e){fin('NO: '+e.message);return}
-  ws.onmessage=ev=>fin('yes ('+String(ev.data).slice(0,40)+')');ws.onopen=()=>setTimeout(()=>fin('yes'),1500);
-  ws.onerror=()=>fin('NO: blocked or refused');ws.onclose=ev=>fin('NO: closed (code '+ev.code+')');setTimeout(()=>fin('NO: timed out after 8 s'),8000)});
- set('Direct-connection routes (STUN / TURN)','testing…');
- try{const pc=new RTCPeerConnection(PEERCFG.config);const kinds=new Set();pc.createDataChannel('t');pc.onicecandidate=e=>{if(e.candidate){const m=/ typ (\w+)/.exec(e.candidate.candidate);if(m)kinds.add(m[1])}};
-  await pc.setLocalDescription(await pc.createOffer());await new Promise(r=>setTimeout(r,6000));pc.close();
-  set('Direct-connection routes (STUN / TURN)',[kinds.has('host')?'local':'',kinds.has('srflx')?'internet (STUN)':'',kinds.has('relay')?'relay (TURN)':''].filter(Boolean).join(', ')||'NONE found')}catch(e){set('Direct-connection routes (STUN / TURN)','NO: '+e.message)}
+ set('Firebase library loaded',typeof firebase!=='undefined'&&firebase.firestore?'yes':'NO: scripts from www.gstatic.com were blocked');
+ set('Anonymous sign-in','testing…');
+ let uid;try{uid=await fbInit();set('Anonymous sign-in','yes')}catch(e){set('Anonymous sign-in','NO: '+fbMsg(e));return}
+ set('Write and read a test room','testing…');
+ try{const r=fdb.collection(ROOMS).doc('TEST-'+uid.slice(0,8));await r.set({host:uid,open:false,t:firebase.firestore.FieldValue.serverTimestamp()});await r.collection('views').doc(uid).set({t:'test'});await r.collection('views').doc(uid).get();await r.collection('views').doc(uid).delete();await r.delete();set('Write and read a test room','yes')}catch(e){set('Write and read a test room','NO: '+fbMsg(e))}
  set('Lobby status',H.status+(H.err?' · '+H.err:''));
 }
 function phonesDlg(){phonesOpen=true;openDlg(`<h2>Players' phones</h2><div id="phBody">${lobbyHTML(S.stage==='setup')}</div><button data-act="close">Done</button>`)}
@@ -812,44 +814,42 @@ function choiceHTML(id){
 
 /* ---------- phones: player side ---------- */
 const PKEY='botc-player-v1';
-let openFresh=false,ME={code:'',name:'',pid:''},V=null,pPeer=null,pConn=null,pStatus='',pSel=[],pMode=null,seen='',showRole=false,actx=null,dialT=null,wl=null;
+let pUn=[],pHb=null,pRoom=null,openFresh=false,ME={code:'',name:'',pid:''},V=null,pPeer=null,pConn=null,pStatus='',pSel=[],pMode=null,seen='',showRole=false,actx=null,dialT=null,wl=null;
 try{Object.assign(ME,JSON.parse(localStorage.getItem(PKEY)||'{}'))}catch(e){}
 const meSave=()=>{try{localStorage.setItem(PKEY,JSON.stringify(ME))}catch(e){}};
 function playerBoot(){
  document.title='Grimoire · player';
- $('#topActs').innerHTML='';$('.brand span').textContent='Player phone · Trouble Brewing · v5';
+ $('#topActs').innerHTML='';$('.brand span').textContent='Player phone · Trouble Brewing · v6';
  const code=(QS.get('join')||'').toUpperCase().replace(/[^A-Z]/g,'');
  if(code&&code!==ME.code){ME.code=code}
- if(ME.code&&ME.name&&ME.pid&&(!code||code===ME.code))pConnect();else prender();
+ if(ME.code&&ME.name&&(!code||code===ME.code))pConnect();else prender();
 }
 function beep(){try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();const o=actx.createOscillator(),g=actx.createGain();o.frequency.value=740;o.connect(g);g.connect(actx.destination);g.gain.setValueAtTime(.25,actx.currentTime);g.gain.exponentialRampToValueAtTime(.001,actx.currentTime+.5);o.start();o.stop(actx.currentTime+.5)}catch(e){}}
 function buzz(){const m=V&&V.alert||'vibrate';if(m==='silent')return;
  try{navigator.vibrate&&navigator.vibrate([250,120,250])}catch(e){}
  if(m!=='sound')return;beep();setTimeout(beep,450);document.body.classList.remove('flash');void document.body.offsetWidth;document.body.classList.add('flash')}
 async function keepAwake(){try{if('wakeLock' in navigator&&document.visibilityState==='visible')wl=await navigator.wakeLock.request('screen')}catch(e){}}
-document.addEventListener('visibilitychange',()=>{if(MODE==='player'&&document.visibilityState==='visible'){keepAwake();if(pPeer&&!pConn?.open)pDial()}});
-function pConnect(){
- if(typeof Peer!=='function'){pStatus="This page can't connect to other phones here. Open the game from its web address (for example the GitHub Pages link).";prender();return}
- try{pPeer&&pPeer.destroy()}catch(e){}
- keepAwake();
- pPeer=new Peer(PEERCFG);pStatus='Step 1 of 3: contacting the matchmaking server…';prender();clearTimeout(dialT);dialT=setTimeout(()=>{if(pPeer&&!pPeer.open){pStatus="Step 1 of 3: can't reach the matchmaking server (0.peerjs.com). This network may block it: try mobile data instead of Wi-Fi.";prender()}},10000);
- pPeer.on('open',pDial);
- pPeer.on('error',e=>{
-  if(e&&e.type==='peer-unavailable'){pStatus=`No open game with code ${ME.code}. Check the code; the Storyteller may need to open the lobby. Retrying…`;prender();clearTimeout(dialT);dialT=setTimeout(pDial,4000);return}
-  pStatus=(e&&['network','server-error','socket-error','socket-closed'].includes(e.type)?"Can't reach the matchmaking server (0.peerjs.com). Try mobile data instead of Wi-Fi.":e&&e.type==='browser-incompatible'?'This browser can\u2019t make device-to-device connections. Try Safari or Chrome.':'Connection problem.')+' ('+(e&&e.type||'unknown')+') Retrying…';prender();clearTimeout(dialT);dialT=setTimeout(pConnect,5000);
- });
- pPeer.on('disconnected',()=>{try{if(!pPeer.destroyed)pPeer.reconnect()}catch(e){}});
-}
-function pDial(){
- clearTimeout(dialT);if(!pPeer||pPeer.destroyed)return;if(pPeer.disconnected){try{pPeer.reconnect()}catch(e){}}
- try{pConn&&pConn.close()}catch(e){}
- const c=pPeer.connect(PREFIX+ME.code,{metadata:{pid:ME.pid,name:ME.name},reliable:true});pConn=c;
- pStatus=`Step 2 of 3: looking for game ${ME.code}…`;prender();
- dialT=setTimeout(()=>{if(pConn===c&&!c.open){pStatus=`Step 3 of 3: found game ${ME.code} but couldn't open a link to the Storyteller's device. Some Wi-Fi networks block devices talking to each other: try this phone on mobile data. Still trying…`;prender();dialT=setTimeout(pDial,8000)}},12000);
- c.on('open',()=>{clearTimeout(dialT);pStatus='';c.send({t:'hello'});prender()});
- c.on('data',d=>{if(d&&d.t==='state')onView(d)});
- c.on('close',()=>{if(pConn!==c)return;pStatus='Lost the Storyteller. Reconnecting…';prender();dialT=setTimeout(pDial,3000)});
- c.on('error',()=>{});
+document.addEventListener('visibilitychange',()=>{if(MODE==='player'&&document.visibilityState==='visible'){keepAwake();pBeat()}});
+let pBeatN=0;
+function pBeat(){if(pRoom&&ME.pid)pRoom.collection('members').doc(ME.pid).set({name:ME.name,hb:++pBeatN},{merge:true}).catch(()=>{})}
+function pStop(){pUn.forEach(u=>{try{u()}catch(e){}});pUn=[];clearInterval(pHb);pHb=null;pRoom=null}
+async function pConnect(){
+ pStop();keepAwake();
+ pStatus='Signing in…';prender();
+ let uid;try{uid=await fbInit()}catch(e){pStatus=fbMsg(e);prender();return}
+ ME.pid=uid;meSave();
+ pStatus=`Looking for game ${ME.code}…`;prender();
+ try{
+  const room=fdb.collection(ROOMS).doc(ME.code);const d=await room.get();
+  if(!d.exists||!d.data().open){pStatus=`No open game with code ${ME.code}. Check the code, or ask the Storyteller to open the phone lobby. Trying again…`;prender();clearTimeout(dialT);dialT=setTimeout(pConnect,5000);return}
+  pRoom=room;
+  await room.collection('members').doc(uid).set({name:ME.name,hb:++pBeatN},{merge:true});
+  pStatus='Joined. Waiting for the Storyteller…';prender();
+  pUn.push(room.collection('views').doc(uid).onSnapshot(snap=>{if(snap.exists){const v=snap.data();if(v&&v.t==='state'){pStatus='';onView(v)}}},e=>{pStatus=fbMsg(e);prender()}));
+  pUn.push(room.onSnapshot(snap=>{if(snap.exists&&snap.data().open===false){pStatus='The Storyteller closed the lobby.';prender()}},()=>{}));
+  pHb=setInterval(pBeat,HEARTBEAT);
+  psend({t:'hello'});
+ }catch(e){pStatus=fbMsg(e)+' Trying again…';prender();clearTimeout(dialT);dialT=setTimeout(pConnect,6000)}
 }
 function onView(d){
  const old=V;V=d;
@@ -860,7 +860,7 @@ function onView(d){
  if(old&&old.phase&&d.phase&&(old.phase.k!==d.phase.k||old.phase.n!==d.phase.n)){pMode=null;pSel=[]}
  prender();
 }
-const psend=m=>{try{pConn&&pConn.open&&pConn.send(m)}catch(e){}};
+const psend=m=>{if(!pRoom||!ME.pid)return toast('Not connected yet');pRoom.collection('msgs').add({...m,from:ME.pid,at:Date.now()}).catch(e=>toast(fbMsg(e)))};
 function tok(r){return`<div class="tok" style="--c:${TEAM[r.t]?.c||'var(--line)'};margin:auto">${esc(r.n)}</div>`}
 function cardHTML(c,fresh){return`<section class="card ${fresh?'alert':''}" style="display:grid;gap:10px;text-align:center">${fresh?'<div class="mute">New from the Storyteller</div>':''}${c.head?`<h2>${esc(c.head)}</h2>`:''}${c.roles.length?`<div class="row" style="justify-content:center">${c.roles.map(r=>`<div class="roleCard" style="max-width:220px">${tok(r)}<div class="mute" style="font-size:14px">${esc(r.a)}</div></div>`).join('')}</div>`:''}${c.text?`<div style="font-size:22px;font-weight:700;white-space:pre-line">${esc(c.text)}</div>`:''}${fresh?'<button class="pri" data-act="pSeen">Got it</button>':''}</section>`}
 function pickGrid(n,self){
@@ -870,7 +870,7 @@ function prender(){
  const app=$('#app');
  document.body.className=V&&V.stage==='game'&&V.phase.k==='day'?'day':'night pnight';
  const pill=$('#phasePill');pill.hidden=!(V&&V.stage==='game');if(V&&V.phase)pill.textContent=(V.phase.k==='night'?'Night ':'Day ')+V.phase.n;
- if(!ME.pid||!ME.name||!ME.code||pMode==='join'){
+ if(!ME.name||!ME.code||pMode==='join'){
   app.innerHTML=`<div class="pl"><section class="card" style="display:grid;gap:12px"><h2>Join a game</h2>
   <label class="mute">Game code<input id="jCode" value="${esc(ME.code)}" maxlength="4" autocapitalize="characters" autocomplete="off" style="font:700 28px Cinzel,serif;letter-spacing:.15em;text-transform:uppercase"></label>
   <label class="mute">Your name, as the Storyteller knows you<input id="jName" value="${esc(ME.name)}" maxlength="24" autocomplete="nickname"></label>
@@ -899,11 +899,10 @@ function prender(){
 Object.assign(A,{
  pJoin(){const code=($('#jCode').value||'').toUpperCase().replace(/[^A-Z]/g,'').slice(0,4),name=($('#jName').value||'').trim().slice(0,24);
   if(code.length!==4)return toast('Enter the 4-letter code from the Storyteller.');if(!name)return toast('Enter your name.');
-  if(name!==ME.name||!ME.pid)ME.pid=(crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random().toString(36).slice(2));
   ME.code=code;ME.name=name;meSave();pMode=null;V=null;beep();
   try{if(navigator.vibrate)navigator.vibrate(60)}catch(e){}
   pConnect()},
- pLeave(){try{pConn&&pConn.close()}catch(e){}try{pPeer&&pPeer.destroy()}catch(e){}pPeer=null;pConn=null;V=null;pStatus='';pMode='join';prender()},
+ pLeave(){clearTimeout(dialT);if(pRoom&&ME.pid)pRoom.collection('members').doc(ME.pid).delete().catch(()=>{});pStop();V=null;pStatus='';pMode='join';prender()},
  pPick(el){const i=+el.dataset.i,n=+el.dataset.n;if(pSel.includes(i))pSel=pSel.filter(x=>x!==i);else{pSel=[...pSel,i];if(pSel.length>n)pSel=pSel.slice(-n)}prender()},
  pChoose(){if(!V.prompt||pSel.length!==V.prompt.n)return;psend({t:'choice',id:V.prompt.id,picks:pSel});pSel=[];toast('Sent. Close your eyes.')},
  pHand(){psend({t:'hand',up:!V.vote.hand})},
