@@ -143,10 +143,43 @@ body.day .board{background:radial-gradient(circle at 50% 50%,#4a2a17 0%,#2a1a10 
 #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:70;background:var(--gold);color:#1a1008;font-weight:700;padding:12px 18px;border-radius:12px;max-width:min(560px,92vw);display:none;box-shadow:0 8px 30px #000a}
 #toast.show{display:block}
 </style>
+<style>
+.pdot{position:absolute;top:-3px;right:-3px;width:20%;height:20%;border-radius:50%;background:#6b6b6b;border:2px solid #000}
+.pdot.on{background:#3fd27a}
+.code{font:700 44px/1 Cinzel,serif;letter-spacing:.12em;color:var(--gold)}
+.qr{background:#fff;border-radius:12px;padding:8px;width:180px;height:180px}
+.qr svg{width:100%;height:100%;display:block}
+.members{display:grid;gap:6px}
+.members div{display:flex;justify-content:space-between;gap:8px;padding:6px 10px;border-radius:8px;background:var(--panel2)}
+.ok{color:#5fe08f}.off{color:var(--mute)}
+.choice{background:#2c1830;border:1px solid var(--gold);border-radius:8px;padding:8px 10px;display:grid;gap:6px}
+.req{display:grid;gap:6px;padding:10px;border-radius:10px;background:#2c1830;border:1px solid var(--gold)}
+/* player phone view */
+.pl{max-width:560px;margin:auto;display:grid;gap:14px}
+.pl .card h2{font-size:20px}
+.pl .big{font:700 clamp(30px,8vw,44px)/1.05 Cinzel,serif;color:var(--gold);text-align:center}
+.pl .who{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.pl .who button{text-align:start;min-height:52px}
+.pl .who button.sel{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700}
+.pl .who button.dead{opacity:.6}
+.pl .alert{border:2px solid var(--gold);box-shadow:0 0 0 4px #dcb25a33}
+.pl .hand{font-size:22px;min-height:72px;width:100%}
+.pl .hand.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.roleCard{display:grid;justify-items:center;gap:8px;text-align:center}
+.roleCard .tok{--ts:150px;font-size:20px}
+.hidden-role{min-height:120px;width:100%;font-size:18px}
+.town{display:grid;gap:4px}
+.town div{display:flex;justify-content:space-between;padding:6px 10px;border-radius:8px;background:var(--panel2)}
+.flash{animation:fl .5s 4}
+@keyframes fl{50%{background:#5a1020}}
+body.pnight{--bg:#07050a;--panel:#120d16;--panel2:#1a1320}
+</style>
 <div class="ov" id="ov"><div class="dlg" id="dlg"></div></div>
 <div id="reveal" role="dialog" aria-label="Card for a player"></div>
 <div id="toast" role="status"></div>
 
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <script>
 {
 const $=s=>document.querySelector(s);
@@ -188,13 +221,18 @@ const SPECIAL={
  dawn:{n:'Dawn',p:'Wake everyone and announce who died in the night, if anyone.'}
 };
 const GENERIC=['Executed today','Died tonight','Nominated','Voted'];
-const CARDS=['You are','This is the Demon','These are your minions','These characters are not in play','This character selected you','This player is','Use your ability?'];
+const CARDS=['You are','One of these players is','This is the Demon','These are your minions','These characters are not in play','This character selected you','This player is','Use your ability?'];
 
-const fresh=(keep)=>({v:1,stage:'setup',count:keep?.count||8,names:keep?.names||[],bag:[],players:[],bluffs:[],phase:{k:'night',n:1},done:{},noms:[],block:null,vote:null,execToday:null,lastExec:null,virgin:null,log:[],tab:'night'});
+const WAKE={poisoner:{n:1,self:true,t:'Choose a player to poison.'},monk:{n:1,self:false,t:'Choose a player to protect from the Demon tonight.'},imp:{n:1,self:true,t:'Choose a player to kill. Choosing yourself passes the Imp to a Minion.'},fortuneteller:{n:2,self:true,t:'Choose two players. You will learn whether either is the Demon.'},butler:{n:1,self:false,t:'Choose your Master for tomorrow.'},ravenkeeper:{n:1,self:true,t:'You died tonight. Choose a player to learn their character.'}};
+const INFO={washerwoman:1,librarian:1,investigator:1,chef:1,empath:1,undertaker:1};
+const PREFIX='botc-grim-';
+const QS=new URLSearchParams(location.search);
+const MODE=QS.has('join')?'player':'host';
+const fresh=(keep)=>({v:1,stage:'setup',count:keep?.count||8,names:keep?.names||[],bag:[],players:[],bluffs:[],phase:{k:'night',n:1},done:{},noms:[],block:null,vote:null,execToday:null,lastExec:null,virgin:null,log:[],tab:'night',lobby:keep?.lobby||{code:null,open:false,members:[]},prompts:{},inbox:{},buzz:{},choices:{},requests:[]});
 let S=fresh();
 let U=[];
 const KEY='botc-grimoire-v1';
-const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+const save=()=>{if(MODE!=='host')return;try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){};hostSync()};
 const commit=fn=>{U.push(JSON.stringify(S));if(U.length>80)U.shift();fn();save();render()};
 const now=()=>{const d=new Date();return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
 const phaseName=()=>(S.phase.k==='night'?'Night ':'Day ')+S.phase.n;
@@ -222,7 +260,7 @@ function renderTop(){
  $('#topActs').innerHTML=
   `<button data-act="undo" ${U.length?'':'disabled'}>Undo</button>`+
   (g?`<button data-act="cardBuilder">Show a card</button><button class="pri" data-act="next">${S.phase.k==='night'?'Start Day '+S.phase.n:'Start Night '+(S.phase.n+1)}</button>`:'')+
-  `<button data-act="newGame">New game</button>`;
+  `<button data-act="phones">${S.lobby.open?'Phones · '+esc(S.lobby.code):'Phones'}</button><button data-act="newGame">New game</button>`;
 }
 
 /* ---------- setup ---------- */
@@ -241,6 +279,7 @@ function renderSetup(){
   <p class="mute" style="margin:10px 0 8px">Enter names clockwise from your left. Blank seats are called "Seat 1", "Seat 2"…</p>
   <div class="names">${names}</div>
  </section>
+ <section class="card"><h2>Players' phones</h2>${lobbyHTML(true)}</section>
  <section class="card"><h2>Characters in the bag</h2>
   <div class="row" style="margin-bottom:12px"><button data-act="randomBag">Random bag</button><button data-act="clearBag">Clear</button><span class="mute">Tap a character to add or remove it. Hover for its ability.</span></div>
   <div class="bag">${groups}</div>
@@ -262,6 +301,9 @@ function deal(){
  const unused=IDS.filter(id=>!S.bag.includes(id));
  const fakeTf=shuffle(unused.filter(id=>R[id].t==='townsfolk'))[0]||'washerwoman';
  S.players=roles.map((r,i)=>({name:(S.names[i]||'').trim()||`Seat ${i+1}`,role:r,fake:r==='drunk'?fakeTf:null,dead:false,vote:true,rem:r==='drunk'?[{x:'Drunk',r:'drunk'}]:[],notes:''}));
+ const used=new Set();S.players.forEach(p=>{const m=S.lobby.members.find(m=>!used.has(m.pid)&&m.name.trim().toLowerCase()===p.name.trim().toLowerCase());if(m){p.pid=m.pid;used.add(m.pid)}});
+ S.prompts={};S.inbox={};S.buzz={};S.choices={};S.requests=[];
+ S.players.forEach((p,i)=>{if(p.pid)sendCard(i,'You are',[believed(p)],'',true)});
  S.bluffs=shuffle(unused.filter(id=>['townsfolk','outsider'].includes(R[id].t)&&id!=='drunk'&&id!==fakeTf)).slice(0,3);
  Object.assign(S,{stage:'game',phase:{k:'night',n:1},done:{},noms:[],block:null,vote:null,execToday:null,lastExec:null,virgin:null,log:[],tab:'night'});
  log(`Game dealt for ${S.count} players: ${S.players.map(p=>p.name+' ('+R[p.role].n+(p.fake?' as '+R[p.fake].n:'')+')').join(', ')}.`);
@@ -281,7 +323,7 @@ function seatHTML(p,i){
  const r=believed(p);
  const rem=p.rem.slice(0,3).map(m=>`<span class="rm" style="--c:${col(m.r)}">${esc(m.x)}</span>`).join('')+(p.rem.length>3?`<span class="rm" style="--c:#555">+${p.rem.length-3}</span>`:'');
  return`<button class="seat ${p.dead?'dead':''} ${p.role==='drunk'?'drunkp':''}" data-act="seat" data-i="${i}" aria-label="${esc(p.name)}, ${R[p.role].n}${p.dead?', dead':''}">
-  <span class="tok" style="--c:${col(p.role)}"><span><span class="fu">${p.role==='drunk'?R[r].n+'<br><small>(Drunk)</small>':R[p.role].n}</span><span class="sh">${p.role==='drunk'?'Drunk':R[p.role].s}</span></span>${p.dead&&p.vote?'<span class="vdot" title="Ghost vote available"></span>':''}</span>
+  <span class="tok" style="--c:${col(p.role)}"><span><span class="fu">${p.role==='drunk'?R[r].n+'<br><small>(Drunk)</small>':R[p.role].n}</span><span class="sh">${p.role==='drunk'?'Drunk':R[p.role].s}</span></span>${p.dead&&p.vote?'<span class="vdot" title="Ghost vote available"></span>':''}${p.pid?`<span class="pdot ${H.conns[p.pid]?'on':''}" title="${H.conns[p.pid]?'Phone connected':'Phone not connected'}"></span>`:''}</span>
   <span class="nm">${i+1}. ${esc(p.name)}</span><span class="rms">${rem}</span></button>`;
 }
 function renderGame(){
@@ -356,7 +398,8 @@ function stepHTML(id,name,who,prompt,c,preview){
   (R[id]?.r||[]).forEach(x=>btns.push(`<button class="mini" data-act="placeRem" data-r="${id}" data-x="${esc(x)}">+ ${esc(x)}</button>`));
   if(R[id]?.sc)btns.push(`<button class="mini" data-act="cardBuilder" data-h="This player is">Show a character…</button>`);
  }
- const h=hint(id);
+ if(!preview&&online())btns.push(...phoneBtns(id));
+ const h=hint(id)+(preview?'':choiceHTML(id));
  return`<div class="step ${done?'done':''}" style="--c:${c}">${preview?'<span></span>':`<input type="checkbox" data-act="done" data-id="${id}" ${done?'checked':''} aria-label="Done: ${esc(name)}">`}
  <div class="body"><h3>${esc(name)}</h3>${who?`<div class="who">${who}</div>`:''}${preview?'':`<p>${prompt}</p>`}${h&&!preview?`<div class="hint">${h}</div>`:''}${btns.length?`<div class="row">${btns.join('')}</div>`:''}</div></div>`;
 }
@@ -367,7 +410,8 @@ function dayPane(){
  const P=S.players,al=alive(),need=Math.ceil(al/2);
  const opts=(sel,filter)=>P.map((p,i)=>filter(p,i)?`<option value="${i}">${i+1}. ${esc(p.name)}${p.dead?' (dead)':''}</option>`:'').join('');
  const nominated=new Set(S.noms.map(n=>n.on)),nominators=new Set(S.noms.map(n=>n.by));
- let html=`<div class="stats"><div><b>${al}</b><span>alive</span></div><div><b>${votesLeft()}</b><span>votes available</span></div><div><b>${need}</b><span>needed to execute</span></div></div>`;
+ let html=S.requests.map((q,k)=>`<div class="req"><div><b>${esc(P[q.seat].name)}</b> (phone) wants to ${q.kind==='slayer'?'use the Slayer shot on':'nominate'} <b>${esc(P[q.target].name)}</b>.</div><div class="row"><button class="pri mini" data-act="reqOk" data-k="${k}">${q.kind==='slayer'?'Resolve shot':'Start nomination'}</button><button class="mini" data-act="reqNo" data-k="${k}">Dismiss</button></div></div>`).join('');
+ html+=`<div class="stats"><div><b>${al}</b><span>alive</span></div><div><b>${votesLeft()}</b><span>votes available</span></div><div><b>${need}</b><span>needed to execute</span></div></div>`;
  html+=`<div class="hint">${S.block?(S.block.i!=null?`On the block: <b>${esc(P[S.block.i].name)}</b> with ${S.block.votes} votes. Beat ${S.block.votes} to replace, tie it to clear.`:`Tie at ${S.block.votes}: nobody is on the block. Beat ${S.block.votes} to put someone up.`):`Nobody on the block yet. ${need} votes puts a player up.`}</div>`;
  if(S.execToday!=null)html+=`<div class="hint"><b>${esc(P[S.execToday].name)}</b> was executed today. Start the night when ready.</div>`;
  if(S.virgin!=null)html+=`<div class="hint warn">The Virgin was nominated by a Townsfolk: <b>${esc(P[S.virgin].name)}</b> is executed immediately (unless the Virgin is poisoned). <button class="mini" data-act="virginExec">Execute ${esc(P[S.virgin].name)}</button> <button class="mini" data-act="virginNo">Dismiss</button></div>`;
@@ -418,22 +462,29 @@ function drawer(i){
  <label>Character<select id="pRole" data-ch="role">${roleOptions(p.role)}</select></label>
  ${p.role==='drunk'?`<label>Thinks they are<select id="pFake" data-ch="fake">${roleOptions(p.fake,id=>R[id].t==='townsfolk')}</select></label>`:''}
  <div class="row"><button data-act="toggleDead">${p.dead?'Bring back to life':'Mark dead'}</button>${p.dead?`<button data-act="toggleVote">${p.vote?'Ghost vote: available':'Ghost vote: used'}</button>`:''}<button data-act="showRole">Show character to player</button></div>
+ ${S.lobby.open||p.pid?`<label>Phone<select id="pPid" data-ch="pid"><option value="">No phone</option>${S.lobby.members.map(m=>`<option value="${esc(m.pid)}" ${m.pid===p.pid?'selected':''}>${esc(m.name)}${H.conns[m.pid]?'':' (offline)'}</option>`).join('')}</select></label>`:''}
+ ${p.pid?`<div class="row"><button data-act="sendRole">Send character to their phone</button></div>`:''}
  <div class="row"><button data-act="move" data-d="-1">◀ Move seat</button><button data-act="move" data-d="1">Move seat ▶</button></div>
  <div><div class="mute" style="font-size:14px;margin-bottom:4px">Reminders (tap to remove)</div><div class="chips">${p.rem.map((m,k)=>`<button class="rt on mini" style="--c:${col(m.r)}" data-act="remDel" data-k="${k}">${esc(m.x)} ×</button>`).join('')||'<span class="mute">None</span>'}</div></div>
  <div class="row"><select id="remSel" aria-label="Reminder" style="flex:1 1 160px">${remOpts.map(o=>{const[r,x]=o.split('|');return`<option value="${esc(o)}">${R[r].n}: ${esc(x)}</option>`}).join('')}${GENERIC.map(x=>`<option value="|${x}">${x}</option>`).join('')}<option value="custom">Custom text…</option></select><input id="remTxt" placeholder="Custom" style="flex:1 1 120px" aria-label="Custom reminder"><button data-act="remAdd">Add</button></div>
  <label>Notes<textarea id="pNotes" data-f="pnotes" rows="3">${esc(p.notes)}</textarea></label>
  <button class="pri" data-act="close">Done</button>`);
 }
-let CB={head:'You are',roles:[],text:''};
-function cardBuilder(head){
- if(head)CB={head,roles:[],text:''};
+let CB={head:'You are',roles:[],text:'',pl:[],to:''};
+function cardBuilder(head,o={}){
+ if(head!==null&&head!==undefined)CB={head,roles:o.roles||[],text:o.text||'',pl:[],to:o.to??''};
+ const phones=S.players.map((p,i)=>p.pid?`<option value="${i}" ${String(CB.to)===String(i)?'selected':''}>${esc(p.name)}'s phone${H.conns[p.pid]?'':' (offline)'}</option>`:'').join('');
  openDlg(`<h2>Show a card</h2>
+ ${phones?`<label>Show it on<select id="cbTo"><option value="">This screen</option>${phones}</select></label>`:''}
  <label>Heading<select id="cbHead">${CARDS.map(c=>`<option ${c===CB.head?'selected':''}>${c}</option>`).join('')}<option value="" ${CB.head===''?'selected':''}>No heading</option></select></label>
  <div class="mute" style="font-size:14px">Characters to show</div>
  <div class="chips">${IDS.map(id=>`<button class="rt mini ${CB.roles.includes(id)?'on':''}" style="--c:${col(id)}" data-act="cbRole" data-id="${id}">${R[id].n}</button>`).join('')}</div>
- <label>Extra text (a number, a player's name…)<input id="cbText" value="${esc(CB.text)}"></label>
- <div class="row"><button class="pri" data-act="cbShow">Show to player</button><button data-act="close">Cancel</button></div>`);
+ <div class="mute" style="font-size:14px">Players to name</div>
+ <div class="chips">${S.players.map((p,i)=>`<button class="rt mini ${CB.pl.includes(i)?'on':''}" style="--c:var(--gold)" data-act="cbPl" data-i="${i}">${esc(p.name)}</button>`).join('')}</div>
+ <label>Extra text (a number, yes or no…)<input id="cbText" value="${esc(CB.text)}"></label>
+ <div class="row"><button class="pri" data-act="cbShow">Show</button><button data-act="close">Cancel</button></div>`);
 }
+function cbRead(){CB.head=$('#cbHead').value;CB.text=$('#cbText').value;CB.to=$('#cbTo')?.value??''}
 function reveal(head,roles,text){
  closeDlg();
  const r=$('#reveal');
@@ -451,6 +502,33 @@ function kill(i,how){
  }
  if(how==='was executed'&&p.role==='saint'&&!has(p,'Poisoned'))toast('The Saint was executed: evil wins (unless the Saint was poisoned).');
 }
+function impKillTarget(i){
+  const p=S.players[i];
+  if(p.role==='imp'){commit(()=>{kill(i,'died (Imp chose itself)');p.rem.push({x:'Died tonight',r:'imp'})});if(S.players.some(q=>q.role==='imp'&&!q.dead))return;
+   setTimeout(()=>picker('Star-pass: which Minion becomes the Imp?',q=>!q.dead&&R[q.role].t==='minion',j=>commit(()=>{S.players[j].role='imp';log(`${S.players[j].name} becomes the Imp.`);toast(`Wake ${S.players[j].name} and show "You are" with the Imp.`)})),50);return}
+  const safe=has(p,'Safe')&&!S.players.some(q=>q.role==='monk'&&(has(q,'Poisoned')));
+  if(p.role==='soldier'&&!has(p,'Poisoned'))return toast(`${p.name} is the Soldier: they survive.`),commit(()=>log(`Imp attacked ${p.name} (Soldier): no death.`));
+  if(safe)return toast(`${p.name} is protected by the Monk: no death.`),commit(()=>log(`Imp attacked ${p.name} (Monk-protected): no death.`));
+  if(p.role==='mayor'&&!has(p,'Poisoned'))toast('The Mayor was attacked: you may kill someone else instead (undo and pick them).');
+  commit(()=>{kill(i,'was killed by the Imp');p.rem.push({x:'Died tonight',r:'imp'})});
+}
+function doNominate(by,on){
+  if(isNaN(by)||isNaN(on)||!S.players[by]||!S.players[on])return;
+  const warn=[];if(S.noms.some(n=>n.by===by))warn.push(`${S.players[by].name} already nominated today`);if(S.noms.some(n=>n.on===on))warn.push(`${S.players[on].name} was already nominated today`);
+  if(warn.length)toast(warn.join('; ')+'. Allowed anyway.');
+  commit(()=>{
+   S.vote={by,on,hands:[]};log(`${S.players[by].name} nominates ${S.players[on].name}.`);
+   const v=S.players[on];
+   if(v.role==='virgin'&&!has(v,'No ability')){v.rem.push({x:'No ability',r:'virgin'});if(R[S.players[by].role].t==='townsfolk'&&!has(v,'Poisoned'))S.virgin=by}
+   S.players.forEach((p,i)=>{if(p.pid)S.buzz[i]=(S.buzz[i]||0)+1});
+  })}
+function doSlay(si,i){commit(()=>{
+  const sl=S.players[si];const t=S.players[i];if(!t)return;
+  const works=sl&&!has(sl,'No ability')&&!has(sl,'Poisoned');
+  sl&&sl.rem.push({x:'No ability',r:'slayer'});
+  if(works&&t.role==='imp'&&!t.dead){kill(i,'was slain by the Slayer');toast(`${t.name} was the Demon and dies.`)}
+  else{log(`Slayer shot ${t.name}: nothing happens.`);toast(t.role==='recluse'?'Target is the Recluse: you may decide they register as the Demon.':'Nothing happens.')}
+ })}
 const A={
  swYes(el){const k=+el.dataset.i;closeDlg();commit(()=>{const q=S.players[k];q.role='imp';q.rem.push({x:'Is the Demon',r:'scarletwoman'});log(`${q.name} (Scarlet Woman) becomes the Imp.`)});toast('Wake her tonight and show "You are" with the Imp.')},
  undo(){if(!U.length)return;S=JSON.parse(U.pop());save();render();toast('Undone')},
@@ -468,10 +546,12 @@ const A={
    const died=S.players.filter(p=>has(p,'Died tonight')).map(p=>p.name);
    log('Dawn.'+(died.length?' Died: '+died.join(', ')+'.':' Nobody died.'));
    S.players.forEach(p=>p.rem=p.rem.filter(m=>m.x!=='Died tonight'&&m.x!=='Safe'));
+   S.prompts={};S.players.forEach((p,i)=>{if(p.pid)S.buzz[i]=(S.buzz[i]||0)+1});
   }else{
    S.lastExec=S.execToday;S.phase={k:'night',n:S.phase.n+1};S.done={};S.tab='night';S.vote=null;
    S.players.forEach(p=>p.rem=p.rem.filter(m=>!['Nominated','Voted','Executed today','Poisoned'].includes(m.x)));
    log('Dusk.'+(S.lastExec==null?' No execution today.':''));
+   S.prompts={};S.choices={};S.requests=[];
   }
  })},
  seat(el){drawer(+el.dataset.i)},
@@ -479,21 +559,14 @@ const A={
  pick(el){const cb=pickCb;pickCb=null;closeDlg();cb&&cb(+el.dataset.i)},
  done(el){commit(()=>{S.done[el.dataset.id]=el.checked})},
  placeRem(el){const r=el.dataset.r,x=el.dataset.x;picker(`Place "${x}"`,()=>true,i=>commit(()=>{S.players[i].rem.push({x,r});log(`${R[r].n}: "${x}" placed on ${S.players[i].name}.`)}))},
- impKill(){picker('The Imp kills…',p=>!p.dead,i=>{
-  const p=S.players[i];
-  if(p.role==='imp'){commit(()=>{kill(i,'died (Imp chose itself)');p.rem.push({x:'Died tonight',r:'imp'})});if(S.players.some(q=>q.role==='imp'&&!q.dead))return;
-   setTimeout(()=>picker('Star-pass: which Minion becomes the Imp?',q=>!q.dead&&R[q.role].t==='minion',j=>commit(()=>{S.players[j].role='imp';log(`${S.players[j].name} becomes the Imp.`);toast(`Wake ${S.players[j].name} and show "You are" with the Imp.`)})),50);return}
-  const safe=has(p,'Safe')&&!S.players.some(q=>q.role==='monk'&&(has(q,'Poisoned')));
-  if(p.role==='soldier'&&!has(p,'Poisoned'))return toast(`${p.name} is the Soldier: they survive.`),commit(()=>log(`Imp attacked ${p.name} (Soldier): no death.`));
-  if(safe)return toast(`${p.name} is protected by the Monk: no death.`),commit(()=>log(`Imp attacked ${p.name} (Monk-protected): no death.`));
-  if(p.role==='mayor'&&!has(p,'Poisoned'))toast('The Mayor was attacked: you may kill someone else instead (undo and pick them).');
-  commit(()=>{kill(i,'was killed by the Imp');p.rem.push({x:'Died tonight',r:'imp'})});
- })},
+ impKill(){picker('The Imp kills…',p=>!p.dead,impKillTarget)},
  quickCard(el){reveal(el.dataset.h,[],'')},
  showBluffs(){reveal('These characters are not in play',S.bluffs,'')},
- cardBuilder(el){cardBuilder(el?.dataset?.h||null)},
- cbRole(el){const id=el.dataset.id;CB.head=$('#cbHead').value;CB.text=$('#cbText').value;CB.roles=CB.roles.includes(id)?CB.roles.filter(x=>x!==id):[...CB.roles,id];cardBuilder()},
- cbShow(){CB.head=$('#cbHead').value;CB.text=$('#cbText').value;reveal(CB.head,CB.roles,CB.text)},
+ cardBuilder(el){cardBuilder(el?.dataset?.h??'You are',{to:el?.dataset?.to??''})},
+ cbRole(el){const id=el.dataset.id;cbRead();CB.roles=CB.roles.includes(id)?CB.roles.filter(x=>x!==id):[...CB.roles,id];cardBuilder()},
+ cbPl(el){const i=+el.dataset.i;cbRead();CB.pl=CB.pl.includes(i)?CB.pl.filter(x=>x!==i):[...CB.pl,i];cardBuilder()},
+ cbShow(){cbRead();const txt=[CB.pl.map(i=>S.players[i].name).join(' · '),CB.text].filter(Boolean).join('\n');
+  if(CB.to!==''){const i=+CB.to;closeDlg();commit(()=>sendCard(i,CB.head,CB.roles,txt));toast(`Sent to ${S.players[i].name}'s phone`)}else reveal(CB.head,CB.roles,txt)},
  toggleDead(){const i=cur;commit(()=>{const p=S.players[i];if(p.dead){p.dead=false;p.vote=true;log(`${p.name} is alive again.`)}else kill(i,'died')});drawer(i)},
  toggleVote(){const i=cur;commit(()=>{S.players[i].vote=!S.players[i].vote});drawer(i)},
  showRole(){const p=S.players[cur];reveal('You are',[believed(p)],'')},
@@ -502,15 +575,7 @@ const A={
  remAdd(){const i=cur,v=$('#remSel').value,t=$('#remTxt').value.trim();let r='',x;
   if(v==='custom'||t){x=t;if(!x)return toast('Type the custom reminder first.')}else{[r,x]=v.split('|')}
   commit(()=>S.players[i].rem.push({x,r}));drawer(i)},
- nominate(){const by=+$('#nBy').value,on=+$('#nOn').value;
-  if(isNaN(by)||isNaN(on))return;
-  const warn=[];if(S.noms.some(n=>n.by===by))warn.push(`${S.players[by].name} already nominated today`);if(S.noms.some(n=>n.on===on))warn.push(`${S.players[on].name} was already nominated today`);
-  if(warn.length)toast(warn.join('; ')+'. Allowed anyway.');
-  commit(()=>{
-   S.vote={by,on,hands:[]};log(`${S.players[by].name} nominates ${S.players[on].name}.`);
-   const v=S.players[on];
-   if(v.role==='virgin'&&!has(v,'No ability')){v.rem.push({x:'No ability',r:'virgin'});if(R[S.players[by].role].t==='townsfolk'&&!has(v,'Poisoned'))S.virgin=by}
-  })},
+ nominate(){doNominate(+$('#nBy').value,+$('#nOn').value)},
  virginExec(){commit(()=>{const i=S.virgin;S.virgin=null;S.vote=null;kill(i,'was executed (Virgin)');S.execToday=i})},
  virginNo(){commit(()=>S.virgin=null)},
  hand(el){const i=+el.dataset.i;commit(()=>{const h=S.vote.hands;S.vote.hands=h.includes(i)?h.filter(x=>x!==i):[...h,i]})},
@@ -526,13 +591,26 @@ const A={
  })},
  execute(){commit(()=>{const i=S.block.i;kill(i,'was executed');S.execToday=i})},
  execOther(){picker('Execute…',p=>!p.dead,i=>commit(()=>{kill(i,'was executed');S.execToday=i}))},
- slayer(){picker('The Slayer shoots…',()=>true,i=>commit(()=>{
-  const sl=S.players.find(p=>p.role==='slayer');const t=S.players[i];
-  const works=sl&&!has(sl,'No ability')&&!has(sl,'Poisoned');
-  sl&&sl.rem.push({x:'No ability',r:'slayer'});
-  if(works&&t.role==='imp'&&!t.dead){kill(i,'was slain by the Slayer');toast(`${t.name} was the Demon and dies.`)}
-  else{log(`Slayer shot ${t.name}: nothing happens.`);toast(t.role==='recluse'?'Target is the Recluse: you may decide they register as the Demon.':'Nothing happens.')}
- }))},
+ slayer(){picker('The Slayer shoots…',()=>true,i=>doSlay(S.players.findIndex(p=>p.role==='slayer'),i))},
+ phones(){phonesDlg()},
+ lobbyOpen(){hostOpen()},
+ lobbyClose(){hostClose()},
+ copyLink(){const u=joinURL();try{navigator.clipboard.writeText(u).then(()=>toast('Join link copied'),()=>toast('Copy was blocked: '+u))}catch(e){toast(u)}},
+ fillLobby(){commit(()=>{const m=S.lobby.members.map(m=>m.name);if(m.length>S.count)S.count=Math.min(15,m.length);S.names=Array.from({length:S.count},(_,i)=>m[i]||S.names[i]||'')})},
+ wake(el){const id=el.dataset.id,i=+el.dataset.i,w=WAKE[id];commit(()=>{S.prompts[i]={id,title:R[id].n,text:w.t,n:w.n,self:w.self};S.buzz[i]=(S.buzz[i]||0)+1;log(`Woke ${S.players[i].name} (${R[id].n}) on their phone.`)});toast(`Buzzing ${S.players[i].name}…`)},
+ unwake(el){commit(()=>{delete S.prompts[+el.dataset.i]})},
+ apply(el){const id=el.dataset.id,c=S.choices[id];if(!c)return;const t=c.picks[0];
+  if(id==='imp'){c.applied=true;impKillTarget(t);return}
+  const x={poisoner:'Poisoned',monk:'Safe',butler:'Master'}[id];
+  commit(()=>{if(id==='butler')S.players.forEach(p=>p.rem=p.rem.filter(r=>r.x!=='Master'));S.players[t].rem.push({x,r:id});S.choices[id].applied=true;log(`${R[id].n}: "${x}" placed on ${S.players[t].name}.`)})},
+ ftSend(el){const c=S.choices.fortuneteller;if(!c)return;const yes=el.dataset.v==='1';commit(()=>{sendCard(c.seat,'Fortune Teller',[],yes?'Yes: one of them is the Demon.':'No: neither is the Demon.');c.applied=true});toast('Answer sent')},
+ ravenSend(){const c=S.choices.ravenkeeper;if(!c)return;const t=S.players[c.picks[0]];commit(()=>{sendCard(c.seat,'This player is',[t.role],t.name);c.applied=true});toast('Character sent')},
+ sendInfo(el){const id=el.dataset.id,i=+el.dataset.i;cardBuilder(...infoPreset(id,i))},
+ minionSend(){commit(()=>{const P=S.players,dem=P.filter(p=>p.role==='imp').map(p=>p.name);P.forEach((p,i)=>{if(p.pid&&R[p.role].t==='minion'){const others=P.filter(q=>q!==p&&R[q.role].t==='minion').map(q=>q.name);sendCard(i,'This is the Demon',[],dem.join(', ')+(others.length?'\nYour fellow Minions: '+others.join(', '):''))}})});toast("Sent to the Minions' phones")},
+ demonSend(){commit(()=>{const P=S.players,mins=P.filter(p=>R[p.role].t==='minion').map(p=>p.name);P.forEach((p,i)=>{if(p.pid&&p.role==='imp'){sendCard(i,'These are your minions',[],mins.join(', ')||'none');sendCard(i,'These characters are not in play',S.bluffs,'')}})});toast("Sent to the Demon's phone")},
+ sendRole(){const i=cur;commit(()=>sendCard(i,'You are',[believed(S.players[i])],''));toast('Sent')},
+ reqOk(el){const k=+el.dataset.k,q=S.requests[k];if(!q)return;S.requests.splice(k,1);if(q.kind==='slayer')doSlay(q.seat,q.target);else doNominate(q.seat,q.target)},
+ reqNo(el){commit(()=>S.requests.splice(+el.dataset.k,1))},
  logAdd(){const v=$('#logIn').value.trim();if(v)commit(()=>log(v))},
  copyLog(){const t=S.log.slice().reverse().map(l=>`${l.t} ${l.p}: ${l.x}`).join('\n');try{navigator.clipboard.writeText(t).then(()=>toast('Log copied'),()=>toast('Copy was blocked by the browser'))}catch(e){toast('Copy was blocked by the browser')}}
 };
@@ -553,6 +631,7 @@ document.addEventListener('change',e=>{
  commit(()=>{const p=S.players[i];
   if(ch==='role'){p.role=v;if(v==='drunk'&&!p.fake)p.fake=IDS.find(id=>R[id].t==='townsfolk'&&!inPlay(id))||'washerwoman';log(`${p.name} is now the ${R[v].n}.`)}
   if(ch==='fake'){p.fake=v}
+  if(ch==='pid'){S.players.forEach(q=>{if(q.pid===v&&v)q.pid=null});p.pid=v||null}
  });drawer(i);
 });
 document.addEventListener('keydown',e=>{
@@ -560,13 +639,262 @@ document.addEventListener('keydown',e=>{
  if(e.key==='Enter'&&e.target.id==='logIn')A.logAdd();
  if((e.ctrlKey||e.metaKey)&&e.key==='z'&&!/INPUT|TEXTAREA/.test(e.target.tagName)){e.preventDefault();A.undo()}
 });
-function render(){renderTop();S.stage==='game'?renderGame():renderSetup();
+
+/* ---------- phones: host side ---------- */
+const H={peer:null,conns:{},status:'off',err:'',tries:0};
+const online=()=>H.status==='open';
+const joinURL=()=>location.origin+location.pathname+'?join='+(S.lobby.code||'');
+const newCode=()=>Array.from({length:4},()=>'ABCDEFGHJKLMNPQRSTUVWXYZ'[Math.floor(Math.random()*24)]).join('');
+function sendCard(i,head,roles,text,quiet){
+ const p=S.players[i];if(!p)return;
+ const c={id:Date.now()+'-'+Math.random().toString(36).slice(2,6),head,roles:(roles||[]).filter(r=>R[r]).map(r=>({n:R[r].n,t:R[r].t,a:R[r].a})),text:text||''};
+ S.inbox[i]=[c,...(S.inbox[i]||[])].slice(0,12);S.buzz[i]=(S.buzz[i]||0)+1;
+ if(!quiet)log(`Sent to ${p.name}'s phone: ${head||''}${roles&&roles.length?' '+roles.map(r=>R[r]?.n).join(', '):''}${text?' '+text.replace(/\n/g,' / '):''}`);
+}
+function hostOpen(code){
+ if(typeof Peer!=='function'){H.status='unavailable';H.err="Phone play can't connect from this page. Host it on the web (for example GitHub Pages) and open it from there.";S.lobby.open=false;save();render();phonesRefresh();return}
+ code=code||S.lobby.code||newCode();
+ S.lobby.code=code;S.lobby.open=true;save();
+ try{H.peer&&H.peer.destroy()}catch(e){}
+ H.conns={};H.status='connecting';H.err='';render();phonesRefresh();
+ const peer=new Peer(PREFIX+code);H.peer=peer;
+ peer.on('open',()=>{H.status='open';H.tries=0;render();phonesRefresh();hostSync()});
+ peer.on('error',e=>{
+  if(e&&e.type==='unavailable-id'){H.tries++;if(H.tries<6){H.status='connecting';H.err='Reclaiming code '+code+'…';phonesRefresh();setTimeout(()=>hostOpen(code),4000)}else{H.tries=0;hostOpen(newCode())}return}
+  if(e&&(e.type==='network'||e.type==='server-error'||e.type==='socket-error'||e.type==='socket-closed')){H.status='connecting';H.err='Connection to the matchmaking server dropped. Retrying…';phonesRefresh();setTimeout(()=>{if(S.lobby.open)hostOpen(code)},5000);return}
+  if(e&&e.type==='peer-unavailable')return;
+  H.err=String(e&&e.type||e);phonesRefresh();
+ });
+ peer.on('disconnected',()=>{try{if(!peer.destroyed)peer.reconnect()}catch(e){}});
+ peer.on('connection',conn=>{
+  conn.on('open',()=>{
+   const m=conn.metadata||{};const pid=String(m.pid||'').slice(0,48);const name=String(m.name||'').replace(/\s+/g,' ').trim().slice(0,24)||'Player';
+   if(!pid){try{conn.close()}catch(e){}return}
+   if(H.conns[pid]&&H.conns[pid]!==conn){try{H.conns[pid].close()}catch(e){}}
+   H.conns[pid]=conn;memberJoin(pid,name);
+  });
+  conn.on('data',d=>{const pid=Object.keys(H.conns).find(k=>H.conns[k]===conn);if(pid)onPhone(pid,d)});
+  conn.on('close',()=>{for(const k in H.conns)if(H.conns[k]===conn)delete H.conns[k];render();phonesRefresh()});
+  conn.on('error',()=>{});
+ });
+}
+function hostClose(){S.lobby.open=false;save();try{H.peer&&H.peer.destroy()}catch(e){}H.peer=null;H.conns={};H.status='off';render();phonesRefresh()}
+function memberJoin(pid,name){
+ const ex=S.lobby.members.find(m=>m.pid===pid);
+ const isNew=!ex;
+ if(ex)ex.name=name;else S.lobby.members.push({pid,name});
+ if(S.stage==='setup'){
+  const low=name.toLowerCase();
+  if(!S.names.slice(0,S.count).some(n=>(n||'').trim().toLowerCase()===low)){
+   let k=-1;for(let i=0;i<S.count;i++)if(!(S.names[i]||'').trim()){k=i;break}
+   if(k<0&&S.count<15){S.count++;k=S.count-1}
+   if(k>=0)S.names[k]=name;
+  }
+ }else if(!S.players.some(p=>p.pid===pid)){
+  const seat=S.players.find(p=>!p.pid&&p.name.trim().toLowerCase()===name.toLowerCase());
+  if(seat){seat.pid=pid;const i=S.players.indexOf(seat);if(!(S.inbox[i]||[]).length)sendCard(i,'You are',[believed(seat)],'',true)}
+ }
+ if(isNew)toast(`${name} joined on their phone`);
+ save();render();phonesRefresh();
+}
+function onPhone(pid,d){
+ if(!d||typeof d!=='object')return;
+ const seat=S.stage==='game'?S.players.findIndex(p=>p.pid===pid):-1;
+ if(d.t==='hello'){hostSync();return}
+ if(seat<0)return;
+ const P=S.players,me=P[seat],ok=x=>Number.isInteger(x)&&x>=0&&x<P.length;
+ if(d.t==='choice'){
+  const pr=S.prompts[seat];if(!pr||pr.id!==d.id)return;
+  const picks=Array.isArray(d.picks)?[...new Set(d.picks.map(Number))].filter(ok):[];
+  if(picks.length!==pr.n||(!pr.self&&picks.includes(seat)))return;
+  delete S.prompts[seat];S.choices[pr.id]={seat,picks};
+  log(`${me.name} (${R[pr.id].n}) chose ${picks.map(i=>P[i].name).join(' and ')}.`);
+  toast(`${me.name} chose ${picks.map(i=>P[i].name).join(' and ')}`);
+ }else if(d.t==='hand'){
+  if(!S.vote)return;if(me.dead&&!me.vote)return;
+  const h=S.vote.hands.filter(x=>x!==seat);if(d.up)h.push(seat);S.vote.hands=h;
+ }else if(d.t==='nominate'||d.t==='slayer'){
+  const target=Number(d.target);if(!ok(target)||S.phase.k!=='day'||me.dead)return;
+  if(S.requests.some(q=>q.seat===seat&&q.kind===d.t))return;
+  S.requests.push({seat,kind:d.t,target});S.tab='day';
+  toast(`${me.name} wants to ${d.t==='slayer'?'use the Slayer shot on':'nominate'} ${P[target].name}`);
+ }else return;
+ save();render();
+}
+let syncT=null;
+function hostSync(){if(MODE!=='host'||!online())return;clearTimeout(syncT);syncT=setTimeout(()=>{for(const pid in H.conns){try{H.conns[pid].send(viewFor(pid))}catch(e){}}},40)}
+function viewFor(pid){
+ const g=S.stage==='game',seat=g?S.players.findIndex(p=>p.pid===pid):-1;
+ const town=g?S.players.map(p=>({name:p.name,dead:p.dead,vote:p.vote})):[];
+ const base={t:'state',stage:S.stage,code:S.lobby.code,phase:S.phase,seat,town,me:(S.lobby.members.find(m=>m.pid===pid)||{}).name||''};
+ if(seat<0)return base;
+ const p=S.players[seat],r=believed(p);
+ return{...base,you:{name:p.name,role:r,rn:R[r].n,team:R[r].t,ab:R[r].a,dead:p.dead,vote:p.vote},
+  prompt:S.prompts[seat]||null,inbox:S.inbox[seat]||[],buzz:S.buzz[seat]||0,
+  vote:S.vote?{by:S.players[S.vote.by].name,on:S.players[S.vote.on].name,hand:S.vote.hands.includes(seat),can:!p.dead||p.vote}:null,
+  canNom:S.phase.k==='day'&&!p.dead&&!S.vote&&S.execToday==null,
+  slayer:r==='slayer'&&!p.dead&&S.phase.k==='day'&&!p.rem.some(m=>m.x==='No ability'&&m.r==='slayer')};
+}
+function lobbyHTML(inSetup){
+ const st=H.status;
+ if(!S.lobby.open)return`<p style="margin:0 0 10px">Let players join on their own phones. Each phone shows that player's character, buzzes when you wake them, lets them choose players at night, and lets them nominate and vote by day. You still run everything from here.</p>
+  ${H.err?`<p class="warn">${esc(H.err)}</p>`:''}<button class="pri" data-act="lobbyOpen">Open the phone lobby</button>`;
+ const qr=(()=>{try{if(typeof qrcode!=='function'||st!=='open')return'';const q=qrcode(0,'M');q.addData(joinURL());q.make();return`<div class="qr">${q.createSvgTag({cellSize:4,margin:2,scalable:true})}</div>`}catch(e){return''}})();
+ return`<div class="row" style="align-items:flex-start;gap:18px">${qr}<div style="display:grid;gap:8px;flex:1 1 220px">
+  <div class="mute">Join code</div><div class="code">${esc(S.lobby.code)}</div>
+  <div class="${st==='open'?'ok':'warn'}">${st==='open'?'Lobby is open':'Connecting…'}${H.err?' · '+esc(H.err):''}</div>
+  <div class="mute" style="font-size:14px;overflow-wrap:anywhere">Players scan the code or open<br><b>${esc(joinURL())}</b></div>
+  <div class="row"><button data-act="copyLink">Copy join link</button>${inSetup&&S.lobby.members.length?'<button data-act="fillLobby">Fill seats from lobby</button>':''}<button data-act="lobbyClose">Close lobby</button></div></div></div>
+  <div class="members" style="margin-top:12px">${S.lobby.members.map(m=>{const seat=S.players.findIndex(p=>p.pid===m.pid);return`<div><span>${esc(m.name)}${S.stage==='game'?(seat>=0?` <span class="mute">· seat ${seat+1}</span>`:' <span class="warn">· not seated: link them from a token</span>'):''}</span><span class="${H.conns[m.pid]?'ok':'off'}">${H.conns[m.pid]?'connected':'offline'}</span></div>`}).join('')||'<p class="mute" style="margin:0">Nobody has joined yet.</p>'}</div>
+  <p class="mute" style="font-size:14px;margin:8px 0 0">Names typed on phones fill empty seats. Android phones vibrate; iPhones can't vibrate from a web page, so they beep and flash instead.</p>`;
+}
+let phonesOpen=false;
+function phonesDlg(){phonesOpen=true;openDlg(`<h2>Players' phones</h2><div id="phBody">${lobbyHTML(S.stage==='setup')}</div><button data-act="close">Done</button>`)}
+function phonesRefresh(){const b=document.getElementById('phBody');if(b&&$('#ov').classList.contains('show'))b.innerHTML=lobbyHTML(S.stage==='setup')}
+function phoneBtns(id){
+ const out=[];
+ holders(id).forEach(({p,i})=>{
+  if(!p.pid)return;
+  const nm=esc(p.name),on=!!H.conns[p.pid];
+  if(WAKE[id]){
+   if(S.prompts[i])out.push(`<button class="mini" data-act="unwake" data-i="${i}">Waiting for ${nm}… (cancel)</button>`);
+   else out.push(`<button class="mini pri" data-act="wake" data-id="${id}" data-i="${i}" ${on?'':'title="Phone offline"'}>Wake ${nm} on phone${on?'':' (offline)'}</button>`);
+  }
+  if(INFO[id])out.push(`<button class="mini" data-act="sendInfo" data-id="${id}" data-i="${i}">Send info to ${nm}'s phone</button>`);
+ });
+ if(id==='minioninfo')out.push(`<button class="mini" data-act="minionSend">Send to Minions' phones</button>`);
+ if(id==='demoninfo')out.push(`<button class="mini" data-act="demonSend">Send minions and bluffs to Demon's phone</button>`);
+ return out;
+}
+function infoPreset(id,i){
+ const P=S.players;
+ if(id==='chef'){let c=0;P.forEach((p,k)=>{if(evil(p)&&evil(P[(k+1)%P.length]))c++});return['',{to:i,text:'Pairs of evil neighbours: '+c}]}
+ if(id==='empath'){const nb=livingNeighbours(i);return['',{to:i,text:'Evil living neighbours: '+nb.filter(j=>evil(P[j])).length}]}
+ if(id==='undertaker'){const e=S.lastExec;return e==null?['',{to:i,text:'Nobody was executed today.'}]:['This character was executed',{to:i,roles:[P[e].role]}]}
+ return['One of these players is',{to:i}];
+}
+function choiceHTML(id){
+ const c=S.choices[id];if(!c)return'';
+ const P=S.players,names=c.picks.map(k=>esc(P[k].name)).join(' and ');
+ let b='';
+ if(['poisoner','monk','butler','imp'].includes(id)&&!c.applied)b=`<button class="mini pri" data-act="apply" data-id="${id}">${id==='imp'?'Resolve the kill':'Place '+{poisoner:'Poisoned',monk:'Safe',butler:'Master'}[id]+' on '+names}</button>`;
+ if(id==='fortuneteller'){const truth=c.picks.some(k=>P[k].role==='imp'||has(P[k],'Red herring'));b=`<span>True answer: <b>${truth?'Yes':'No'}</b></span> <button class="mini" data-act="ftSend" data-v="1">Send Yes</button><button class="mini" data-act="ftSend" data-v="0">Send No</button>`}
+ if(id==='ravenkeeper')b=`<button class="mini" data-act="ravenSend">Send ${names}'s character</button>`;
+ return`<div class="choice"><div>Phone: <b>${esc(P[c.seat].name)}</b> chose <b>${names}</b>${c.applied?' · done':''}</div>${b?`<div class="row">${b}</div>`:''}</div>`;
+}
+
+/* ---------- phones: player side ---------- */
+const PKEY='botc-player-v1';
+let openFresh=false,ME={code:'',name:'',pid:''},V=null,pPeer=null,pConn=null,pStatus='',pSel=[],pMode=null,seen='',showRole=false,actx=null,dialT=null,wl=null;
+try{Object.assign(ME,JSON.parse(localStorage.getItem(PKEY)||'{}'))}catch(e){}
+const meSave=()=>{try{localStorage.setItem(PKEY,JSON.stringify(ME))}catch(e){}};
+function playerBoot(){
+ document.title='Grimoire · player';
+ $('#topActs').innerHTML='';$('.brand span').textContent='Player phone · Trouble Brewing';
+ const code=(QS.get('join')||'').toUpperCase().replace(/[^A-Z]/g,'');
+ if(code&&code!==ME.code){ME.code=code}
+ if(ME.code&&ME.name&&ME.pid&&(!code||code===ME.code))pConnect();else prender();
+}
+function beep(){try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();const o=actx.createOscillator(),g=actx.createGain();o.frequency.value=740;o.connect(g);g.connect(actx.destination);g.gain.setValueAtTime(.25,actx.currentTime);g.gain.exponentialRampToValueAtTime(.001,actx.currentTime+.5);o.start();o.stop(actx.currentTime+.5)}catch(e){}}
+function buzz(){try{navigator.vibrate&&navigator.vibrate([300,120,300,120,500])}catch(e){}beep();setTimeout(beep,450);document.body.classList.remove('flash');void document.body.offsetWidth;document.body.classList.add('flash')}
+async function keepAwake(){try{if('wakeLock' in navigator&&document.visibilityState==='visible')wl=await navigator.wakeLock.request('screen')}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(MODE==='player'&&document.visibilityState==='visible'){keepAwake();if(pPeer&&!pConn?.open)pDial()}});
+function pConnect(){
+ if(typeof Peer!=='function'){pStatus="This page can't connect to other phones here. Open the game from its web address (for example the GitHub Pages link).";prender();return}
+ try{pPeer&&pPeer.destroy()}catch(e){}
+ pStatus='Connecting…';prender();keepAwake();
+ pPeer=new Peer();
+ pPeer.on('open',pDial);
+ pPeer.on('error',e=>{
+  if(e&&e.type==='peer-unavailable'){pStatus=`No open game with code ${ME.code}. Check the code; the Storyteller may need to open the lobby. Retrying…`;prender();clearTimeout(dialT);dialT=setTimeout(pDial,4000);return}
+  pStatus='Connection problem ('+(e&&e.type||'unknown')+'). Retrying…';prender();clearTimeout(dialT);dialT=setTimeout(pConnect,5000);
+ });
+ pPeer.on('disconnected',()=>{try{if(!pPeer.destroyed)pPeer.reconnect()}catch(e){}});
+}
+function pDial(){
+ clearTimeout(dialT);if(!pPeer||pPeer.destroyed)return;if(pPeer.disconnected){try{pPeer.reconnect()}catch(e){}}
+ try{pConn&&pConn.close()}catch(e){}
+ const c=pPeer.connect(PREFIX+ME.code,{metadata:{pid:ME.pid,name:ME.name},reliable:true});pConn=c;
+ c.on('open',()=>{pStatus='';c.send({t:'hello'});prender()});
+ c.on('data',d=>{if(d&&d.t==='state')onView(d)});
+ c.on('close',()=>{if(pConn!==c)return;pStatus='Lost the Storyteller. Reconnecting…';prender();dialT=setTimeout(pDial,3000)});
+ c.on('error',()=>{});
+}
+function onView(d){
+ const old=V;V=d;
+ if(old&&(d.buzz||0)>(old.buzz||0))buzz();
+ else if(!old&&d.prompt)buzz();
+ if(d.prompt&&(!old||!old.prompt||old.prompt.id!==d.prompt.id))pSel=[];
+ if(!d.prompt&&pMode==null)pSel=[];
+ if(old&&old.phase&&d.phase&&(old.phase.k!==d.phase.k||old.phase.n!==d.phase.n)){pMode=null;pSel=[]}
+ prender();
+}
+const psend=m=>{try{pConn&&pConn.open&&pConn.send(m)}catch(e){}};
+function tok(r){return`<div class="tok" style="--c:${TEAM[r.t]?.c||'var(--line)'};margin:auto">${esc(r.n)}</div>`}
+function cardHTML(c,fresh){return`<section class="card ${fresh?'alert':''}" style="display:grid;gap:10px;text-align:center">${fresh?'<div class="mute">New from the Storyteller</div>':''}${c.head?`<h2>${esc(c.head)}</h2>`:''}${c.roles.length?`<div class="row" style="justify-content:center">${c.roles.map(r=>`<div class="roleCard" style="max-width:220px">${tok(r)}<div class="mute" style="font-size:14px">${esc(r.a)}</div></div>`).join('')}</div>`:''}${c.text?`<div style="font-size:22px;font-weight:700;white-space:pre-line">${esc(c.text)}</div>`:''}${fresh?'<button class="pri" data-act="pSeen">Got it</button>':''}</section>`}
+function pickGrid(n,self){
+ return`<div class="who">${V.town.map((t,i)=>(i===V.seat&&!self)?'':`<button class="${pSel.includes(i)?'sel':''} ${t.dead?'dead':''}" data-act="pPick" data-i="${i}" data-n="${n}">${i+1}. ${esc(t.name)}${t.dead?' (dead)':''}${i===V.seat?' (you)':''}</button>`).join('')}</div>`;
+}
+function prender(){
+ const app=$('#app');
+ document.body.className=V&&V.stage==='game'&&V.phase.k==='day'?'day':'night pnight';
+ const pill=$('#phasePill');pill.hidden=!(V&&V.stage==='game');if(V&&V.phase)pill.textContent=(V.phase.k==='night'?'Night ':'Day ')+V.phase.n;
+ if(!ME.pid||!ME.name||!ME.code||pMode==='join'){
+  app.innerHTML=`<div class="pl"><section class="card" style="display:grid;gap:12px"><h2>Join a game</h2>
+  <label class="mute">Game code<input id="jCode" value="${esc(ME.code)}" maxlength="4" autocapitalize="characters" autocomplete="off" style="font:700 28px Cinzel,serif;letter-spacing:.15em;text-transform:uppercase"></label>
+  <label class="mute">Your name, as the Storyteller knows you<input id="jName" value="${esc(ME.name)}" maxlength="24" autocomplete="nickname"></label>
+  <button class="pri" data-act="pJoin">Join</button>
+  <p class="mute" style="margin:0;font-size:14px">Keep this page open during the game. ${'vibrate' in navigator?'Your phone will vibrate when you need to act.':'This phone will beep and flash when you need to act (iPhones can\u2019t vibrate from a web page), so keep the volume up.'}</p></section></div>`;return}
+ if(!V||pStatus){app.innerHTML=`<div class="pl"><section class="card" style="display:grid;gap:12px"><div class="big" style="font-size:28px">${esc(ME.code)}</div><p style="margin:0;text-align:center">${esc(pStatus||'Waiting for the Storyteller…')}</p><button data-act="pLeave">Change code or name</button></section></div>`;return}
+ if(V.seat<0){app.innerHTML=`<div class="pl"><section class="card" style="display:grid;gap:10px;text-align:center"><div class="big">Welcome, ${esc(ME.name)}</div><p style="margin:0">${V.stage==='game'?'The game has started but you are not seated yet. Ask the Storyteller to link your phone to your seat.':'You are in the lobby. Wait for the Storyteller to deal the characters.'}</p><button data-act="pLeave">Leave</button></section></div>`;return}
+ const y=V.you,h=[];
+ h.push(`<div class="big">${V.phase.k==='night'?'Night '+V.phase.n:'Day '+V.phase.n}</div>`);
+ if(y.dead)h.push(`<p style="text-align:center;margin:0" class="warn">You are dead. ${y.vote?'You still have one ghost vote.':'You have used your ghost vote.'}</p>`);
+ const fresh=V.inbox[0]&&V.inbox[0].id!==ME.seen?V.inbox[0]:null;
+ if(V.prompt){const pr=V.prompt;h.push(`<section class="card alert" style="display:grid;gap:10px"><div class="mute">Wake up, ${esc(y.rn)}</div><h2>${esc(pr.text)}</h2>${pickGrid(pr.n,pr.self)}<button class="pri" data-act="pChoose" ${pSel.length===pr.n?'':'disabled'}>${pSel.length===pr.n?'Confirm':`Choose ${pr.n-pSel.length} more`}</button></section>`)}
+ else if(V.phase.k==='night')h.push(`<p style="text-align:center;margin:0">Close your eyes. Your phone will buzz if you need to wake.</p>`);
+ if(V.vote){h.push(`<section class="card alert" style="display:grid;gap:10px;text-align:center"><div class="mute">${esc(V.vote.by)} nominated</div><h2>${esc(V.vote.on)}</h2><button class="hand ${V.vote.hand?'on':''}" data-act="pHand" ${V.vote.can?'':'disabled'}>${V.vote.hand?'Hand raised: tap to lower':'Raise hand to vote'}</button>${y.dead&&y.vote?'<p class="mute" style="margin:0">Voting now uses your ghost vote.</p>':''}${!V.vote.can?'<p class="mute" style="margin:0">You have no vote left.</p>':''}</section>`)}
+ if(fresh)h.push(openFresh?cardHTML(fresh,true):`<section class="card alert" style="display:grid;gap:8px;text-align:center"><div>New message from the Storyteller</div><button class="pri hidden-role" data-act="pOpen">Tap to read (keep it hidden from others)</button></section>`);
+ if(V.phase.k==='day'&&!V.vote&&(V.canNom||V.slayer)){
+  if(pMode){h.push(`<section class="card" style="display:grid;gap:10px"><h2>${pMode==='slayer'?'Who do you shoot?':'Who do you nominate?'}</h2>${pickGrid(1,pMode==='nominate')}<div class="row"><button class="pri" data-act="pAsk" ${pSel.length===1?'':'disabled'}>Send to the Storyteller</button><button data-act="pCancel">Cancel</button></div></section>`)}
+  else h.push(`<div class="row">${V.canNom?'<button class="pri" data-act="pNom">Nominate someone</button>':''}${V.slayer?'<button data-act="pSlay">Use the Slayer shot</button>':''}</div>`);
+ }
+ h.push(`<section class="card" style="display:grid;gap:10px;text-align:center"><div class="mute">Your character</div>${showRole?`<div class="roleCard">${tok({n:y.rn,t:y.team})}<b>${esc(y.rn)}</b><div>${esc(y.ab)}</div></div><button data-act="pRole">Hide</button>`:`<button class="hidden-role" data-act="pRole">Tap to see your character</button>`}</section>`);
+ h.push(`<section class="card"><h2>Town</h2><div class="town">${V.town.map((t,i)=>`<div><span>${i+1}. ${esc(t.name)}${i===V.seat?' (you)':''}</span><span class="${t.dead?'warn':'mute'}">${t.dead?(t.vote?'dead · ghost vote':'dead · no vote'):'alive'}</span></div>`).join('')}</div></section>`);
+ if(V.inbox.length)h.push(`<section class="card" style="display:grid;gap:8px"><h2>From the Storyteller</h2>${V.inbox.map(c=>`<div class="hint">${c.head?`<b>${esc(c.head)}</b> `:''}${c.roles.map(r=>esc(r.n)).join(', ')}${c.text?' · '+esc(c.text).replace(/\n/g,' · '):''}</div>`).join('')}</section>`);
+ h.push(`<button data-act="pLeave">Leave this game</button>`);
+ app.innerHTML=`<div class="pl">${h.join('')}</div>`;
+}
+Object.assign(A,{
+ pJoin(){const code=($('#jCode').value||'').toUpperCase().replace(/[^A-Z]/g,'').slice(0,4),name=($('#jName').value||'').trim().slice(0,24);
+  if(code.length!==4)return toast('Enter the 4-letter code from the Storyteller.');if(!name)return toast('Enter your name.');
+  if(name!==ME.name||!ME.pid)ME.pid=(crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random().toString(36).slice(2));
+  ME.code=code;ME.name=name;meSave();pMode=null;V=null;beep();
+  try{if(navigator.vibrate)navigator.vibrate(60)}catch(e){}
+  pConnect()},
+ pLeave(){try{pConn&&pConn.close()}catch(e){}try{pPeer&&pPeer.destroy()}catch(e){}pPeer=null;pConn=null;V=null;pStatus='';pMode='join';prender()},
+ pPick(el){const i=+el.dataset.i,n=+el.dataset.n;if(pSel.includes(i))pSel=pSel.filter(x=>x!==i);else{pSel=[...pSel,i];if(pSel.length>n)pSel=pSel.slice(-n)}prender()},
+ pChoose(){if(!V.prompt||pSel.length!==V.prompt.n)return;psend({t:'choice',id:V.prompt.id,picks:pSel});pSel=[];toast('Sent. Close your eyes.')},
+ pHand(){psend({t:'hand',up:!V.vote.hand})},
+ pNom(){pMode='nominate';pSel=[];prender()},
+ pSlay(){pMode='slayer';pSel=[];prender()},
+ pCancel(){pMode=null;pSel=[];prender()},
+ pAsk(){if(pSel.length!==1)return;psend({t:pMode==='slayer'?'slayer':'nominate',target:pSel[0]});toast('Sent to the Storyteller');pMode=null;pSel=[];prender()},
+ pSeen(){ME.seen=V.inbox[0]?.id||'';openFresh=false;meSave();prender()},
+ pOpen(){openFresh=true;prender()},
+ pRole(){showRole=!showRole;prender()}
+});
+
+function render(){if(MODE!=='host')return;renderTop();S.stage==='game'?renderGame():renderSetup();
  if(pendingSW!=null){const k=pendingSW;pendingSW=null;setTimeout(()=>openDlg(`<h2>The Demon has died</h2><p>Five or more players were alive, so <b>${esc(S.players[k].name)}</b>, the Scarlet Woman, can become the Imp.</p><div class="row"><button class="pri" data-act="swYes" data-i="${k}">Make her the Imp</button><button data-act="close">No, leave her as she is</button></div>`),60)}}
-window.claude?.hot?.snapshot?.(()=>S);
+if(MODE==='host')window.claude?.hot?.snapshot?.(()=>S);
 const start=d=>{
+ if(MODE==='player'){playerBoot();return}
  if(d&&d.v===1&&d.stage)S=d;
  else{try{const x=JSON.parse(localStorage.getItem(KEY)||'null');if(x&&x.v===1)S=x}catch(e){}}
+ const f=fresh();for(const k of ['lobby','prompts','inbox','buzz','choices','requests'])if(S[k]==null)S[k]=f[k];
  render();
+ if(S.lobby.open)setTimeout(()=>hostOpen(S.lobby.code),300);
 };
 window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
 }
