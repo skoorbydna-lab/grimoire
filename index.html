@@ -40,7 +40,7 @@ header{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 8
 .acts{display:flex;flex-wrap:wrap;gap:8px}
 </style>
 <header><div class="hb">
-  <div class="brand"><h1>Grimoire</h1><span>Storyteller companion · Trouble Brewing · unofficial fan tool</span></div>
+  <div class="brand"><h1>Grimoire</h1><span>Storyteller companion · Trouble Brewing · unofficial fan tool · v4</span></div>
   <div id="phasePill" class="phase" hidden></div>
   <div class="acts" id="topActs"></div>
 </div></header>
@@ -226,9 +226,10 @@ const CARDS=['You are','One of these players is','This is the Demon','These are 
 const WAKE={poisoner:{n:1,self:true,t:'Choose a player to poison.'},monk:{n:1,self:false,t:'Choose a player to protect from the Demon tonight.'},imp:{n:1,self:true,t:'Choose a player to kill. Choosing yourself passes the Imp to a Minion.'},fortuneteller:{n:2,self:true,t:'Choose two players. You will learn whether either is the Demon.'},butler:{n:1,self:false,t:'Choose your Master for tomorrow.'},ravenkeeper:{n:1,self:true,t:'You died tonight. Choose a player to learn their character.'}};
 const INFO={washerwoman:1,librarian:1,investigator:1,chef:1,empath:1,undertaker:1};
 const PREFIX='botc-grim-';
+const PEERCFG={config:{iceServers:[{urls:['stun:stun.l.google.com:19302','stun:stun1.l.google.com:19302','stun:stun.cloudflare.com:3478']},{urls:['turn:eu-0.turn.peerjs.com:3478','turn:us-0.turn.peerjs.com:3478','turn:eu-0.turn.peerjs.com:3478?transport=tcp','turn:us-0.turn.peerjs.com:3478?transport=tcp'],username:'peerjs',credential:'peerjsp'}]}};
 const QS=new URLSearchParams(location.search);
 const MODE=QS.has('join')?'player':'host';
-const fresh=(keep)=>({v:1,stage:'setup',count:keep?.count||8,names:keep?.names||[],bag:[],players:[],bluffs:[],phase:{k:'night',n:1},done:{},noms:[],block:null,vote:null,execToday:null,lastExec:null,virgin:null,log:[],tab:'night',lobby:keep?.lobby||{code:null,open:false,members:[]},prompts:{},inbox:{},buzz:{},choices:{},requests:[]});
+const fresh=(keep)=>({v:1,stage:'setup',count:keep?.count||8,names:keep?.names||[],bag:[],players:[],bluffs:[],phase:{k:'night',n:1},done:{},noms:[],block:null,vote:null,execToday:null,lastExec:null,virgin:null,log:[],tab:'night',lobby:keep?.lobby||{code:null,open:false,members:[]},prompts:{},inbox:{},buzz:{},choices:{},requests:[],alerts:keep?.alerts||{mode:'vibrate',decoy:true}});
 let S=fresh();
 let U=[];
 const KEY='botc-grimoire-v1';
@@ -533,7 +534,7 @@ const A={
  swYes(el){const k=+el.dataset.i;closeDlg();commit(()=>{const q=S.players[k];q.role='imp';q.rem.push({x:'Is the Demon',r:'scarletwoman'});log(`${q.name} (Scarlet Woman) becomes the Imp.`)});toast('Wake her tonight and show "You are" with the Imp.')},
  undo(){if(!U.length)return;S=JSON.parse(U.pop());save();render();toast('Undone')},
  newGame(){openDlg(`<h2>Start a new game?</h2><p>This clears the current grimoire. Player names are kept.</p><div class="row"><button class="pri" data-act="newGameYes">New game</button><button data-act="close">Cancel</button></div>`)},
- newGameYes(){closeDlg();commit(()=>{const names=S.players.length?S.players.map(p=>p.name):S.names;S=fresh({count:S.count,names})})},
+ newGameYes(){closeDlg();commit(()=>{const names=S.players.length?S.players.map(p=>p.name):S.names;S=fresh({count:S.count,names,lobby:S.lobby,alerts:S.alerts})})},
  count(el){commit(()=>{S.count=Math.min(15,Math.max(5,S.count+ +el.dataset.d));S.bag=S.bag.slice()})},
  bag(el){commit(()=>{const id=el.dataset.id;S.bag=S.bag.includes(id)?S.bag.filter(x=>x!==id):[...S.bag,id]})},
  randomBag(){commit(randomBag)},
@@ -593,11 +594,13 @@ const A={
  execOther(){picker('Execute…',p=>!p.dead,i=>commit(()=>{kill(i,'was executed');S.execToday=i}))},
  slayer(){picker('The Slayer shoots…',()=>true,i=>doSlay(S.players.findIndex(p=>p.role==='slayer'),i))},
  phones(){phonesDlg()},
+ alertMode(el){commit(()=>S.alerts.mode=el.dataset.m);phonesRefresh()},
+ decoy(){commit(()=>S.alerts.decoy=!S.alerts.decoy);phonesRefresh()},
  lobbyOpen(){hostOpen()},
  lobbyClose(){hostClose()},
  copyLink(){const u=joinURL();try{navigator.clipboard.writeText(u).then(()=>toast('Join link copied'),()=>toast('Copy was blocked: '+u))}catch(e){toast(u)}},
  fillLobby(){commit(()=>{const m=S.lobby.members.map(m=>m.name);if(m.length>S.count)S.count=Math.min(15,m.length);S.names=Array.from({length:S.count},(_,i)=>m[i]||S.names[i]||'')})},
- wake(el){const id=el.dataset.id,i=+el.dataset.i,w=WAKE[id];commit(()=>{S.prompts[i]={id,title:R[id].n,text:w.t,n:w.n,self:w.self};S.buzz[i]=(S.buzz[i]||0)+1;log(`Woke ${S.players[i].name} (${R[id].n}) on their phone.`)});toast(`Buzzing ${S.players[i].name}…`)},
+ wake(el){const id=el.dataset.id,i=+el.dataset.i,w=WAKE[id];commit(()=>{S.prompts[i]={id,title:R[id].n,text:w.t,n:w.n,self:w.self};bump(i);log(`Woke ${S.players[i].name} (${R[id].n}) on their phone.`)});toast(`Buzzing ${S.players[i].name}…`)},
  unwake(el){commit(()=>{delete S.prompts[+el.dataset.i]})},
  apply(el){const id=el.dataset.id,c=S.choices[id];if(!c)return;const t=c.picks[0];
   if(id==='imp'){c.applied=true;impKillTarget(t);return}
@@ -645,10 +648,11 @@ const H={peer:null,conns:{},status:'off',err:'',tries:0};
 const online=()=>H.status==='open';
 const joinURL=()=>location.origin+location.pathname+'?join='+(S.lobby.code||'');
 const newCode=()=>Array.from({length:4},()=>'ABCDEFGHJKLMNPQRSTUVWXYZ'[Math.floor(Math.random()*24)]).join('');
+function bump(i){S.buzz[i]=(S.buzz[i]||0)+1;if(S.alerts.decoy)S.players.forEach((p,j)=>{if(j!==i&&p.pid)S.buzz[j]=(S.buzz[j]||0)+1})}
 function sendCard(i,head,roles,text,quiet){
  const p=S.players[i];if(!p)return;
  const c={id:Date.now()+'-'+Math.random().toString(36).slice(2,6),head,roles:(roles||[]).filter(r=>R[r]).map(r=>({n:R[r].n,t:R[r].t,a:R[r].a})),text:text||''};
- S.inbox[i]=[c,...(S.inbox[i]||[])].slice(0,12);S.buzz[i]=(S.buzz[i]||0)+1;
+ S.inbox[i]=[c,...(S.inbox[i]||[])].slice(0,12);if(quiet)S.buzz[i]=(S.buzz[i]||0)+1;else bump(i);
  if(!quiet)log(`Sent to ${p.name}'s phone: ${head||''}${roles&&roles.length?' '+roles.map(r=>R[r]?.n).join(', '):''}${text?' '+text.replace(/\n/g,' / '):''}`);
 }
 function hostOpen(code){
@@ -657,7 +661,7 @@ function hostOpen(code){
  S.lobby.code=code;S.lobby.open=true;save();
  try{H.peer&&H.peer.destroy()}catch(e){}
  H.conns={};H.status='connecting';H.err='';render();phonesRefresh();
- const peer=new Peer(PREFIX+code);H.peer=peer;
+ const peer=new Peer(PREFIX+code,PEERCFG);H.peer=peer;clearTimeout(H.slowT);H.slowT=setTimeout(()=>{if(H.peer===peer&&H.status!=='open'){H.err="Can't reach the matchmaking server (0.peerjs.com). This network may block it: try this device on mobile data or a hotspot.";phonesRefresh()}},10000);
  peer.on('open',()=>{H.status='open';H.tries=0;render();phonesRefresh();hostSync()});
  peer.on('error',e=>{
   if(e&&e.type==='unavailable-id'){H.tries++;if(H.tries<6){H.status='connecting';H.err='Reclaiming code '+code+'…';phonesRefresh();setTimeout(()=>hostOpen(code),4000)}else{H.tries=0;hostOpen(newCode())}return}
@@ -726,7 +730,7 @@ function hostSync(){if(MODE!=='host'||!online())return;clearTimeout(syncT);syncT
 function viewFor(pid){
  const g=S.stage==='game',seat=g?S.players.findIndex(p=>p.pid===pid):-1;
  const town=g?S.players.map(p=>({name:p.name,dead:p.dead,vote:p.vote})):[];
- const base={t:'state',stage:S.stage,code:S.lobby.code,phase:S.phase,seat,town,me:(S.lobby.members.find(m=>m.pid===pid)||{}).name||''};
+ const base={t:'state',alert:S.alerts.mode,stage:S.stage,code:S.lobby.code,phase:S.phase,seat,town,me:(S.lobby.members.find(m=>m.pid===pid)||{}).name||''};
  if(seat<0)return base;
  const p=S.players[seat],r=believed(p);
  return{...base,you:{name:p.name,role:r,rn:R[r].n,team:R[r].t,ab:R[r].a,dead:p.dead,vote:p.vote},
@@ -743,10 +747,14 @@ function lobbyHTML(inSetup){
  return`<div class="row" style="align-items:flex-start;gap:18px">${qr}<div style="display:grid;gap:8px;flex:1 1 220px">
   <div class="mute">Join code</div><div class="code">${esc(S.lobby.code)}</div>
   <div class="${st==='open'?'ok':'warn'}">${st==='open'?'Lobby is open':'Connecting…'}${H.err?' · '+esc(H.err):''}</div>
-  <div class="mute" style="font-size:14px;overflow-wrap:anywhere">Players scan the code or open<br><b>${esc(joinURL())}</b></div>
+  ${location.protocol==='file:'?'<div class="warn">This page is open as a file on this device, so phones can\u2019t open the link. Open the grimoire from its GitHub Pages address instead.</div>':''}<div class="mute" style="font-size:14px;overflow-wrap:anywhere">Players scan the code or open<br><b>${esc(joinURL())}</b></div>
   <div class="row"><button data-act="copyLink">Copy join link</button>${inSetup&&S.lobby.members.length?'<button data-act="fillLobby">Fill seats from lobby</button>':''}<button data-act="lobbyClose">Close lobby</button></div></div></div>
   <div class="members" style="margin-top:12px">${S.lobby.members.map(m=>{const seat=S.players.findIndex(p=>p.pid===m.pid);return`<div><span>${esc(m.name)}${S.stage==='game'?(seat>=0?` <span class="mute">· seat ${seat+1}</span>`:' <span class="warn">· not seated: link them from a token</span>'):''}</span><span class="${H.conns[m.pid]?'ok':'off'}">${H.conns[m.pid]?'connected':'offline'}</span></div>`}).join('')||'<p class="mute" style="margin:0">Nobody has joined yet.</p>'}</div>
-  <p class="mute" style="font-size:14px;margin:8px 0 0">Names typed on phones fill empty seats. Android phones vibrate; iPhones can't vibrate from a web page, so they beep and flash instead.</p>`;
+  <div style="display:grid;gap:8px;margin-top:14px"><div class="mute" style="font-size:14px">How phones alert a player</div>
+  <div class="row">${[['vibrate','Vibrate only'],['silent','Silent'],['sound','Vibrate + beep']].map(([m,l])=>`<button class="rt ${S.alerts.mode===m?'on':''}" style="--c:var(--gold)" data-act="alertMode" data-m="${m}">${l}</button>`).join('')}</div>
+  <button class="rt ${S.alerts.decoy?'on':''}" style="--c:var(--gold);justify-self:start" data-act="decoy">Decoy buzz: ${S.alerts.decoy?'on':'off'}</button>
+  <p class="mute" style="font-size:14px;margin:0">${{vibrate:'Android phones vibrate quietly. iPhones can\u2019t vibrate from a web page, so tap iPhone players on the shoulder as usual.',silent:'No buzz at all. Tap players on the shoulder as usual; their phone shows what to do.',sound:'Loudest, but the beep can be heard across the room and give away who is awake.'}[S.alerts.mode]} ${S.alerts.decoy?'With decoy buzz, whenever you wake a player or send them something, every other phone buzzes too, so nobody can tell who it was for.':''}</p></div>
+  <p class="mute" style="font-size:14px;margin:8px 0 0">Names typed on phones fill empty seats.</p>`;
 }
 let phonesOpen=false;
 function phonesDlg(){phonesOpen=true;openDlg(`<h2>Players' phones</h2><div id="phBody">${lobbyHTML(S.stage==='setup')}</div><button data-act="close">Done</button>`)}
@@ -790,24 +798,26 @@ try{Object.assign(ME,JSON.parse(localStorage.getItem(PKEY)||'{}'))}catch(e){}
 const meSave=()=>{try{localStorage.setItem(PKEY,JSON.stringify(ME))}catch(e){}};
 function playerBoot(){
  document.title='Grimoire · player';
- $('#topActs').innerHTML='';$('.brand span').textContent='Player phone · Trouble Brewing';
+ $('#topActs').innerHTML='';$('.brand span').textContent='Player phone · Trouble Brewing · v4';
  const code=(QS.get('join')||'').toUpperCase().replace(/[^A-Z]/g,'');
  if(code&&code!==ME.code){ME.code=code}
  if(ME.code&&ME.name&&ME.pid&&(!code||code===ME.code))pConnect();else prender();
 }
 function beep(){try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();const o=actx.createOscillator(),g=actx.createGain();o.frequency.value=740;o.connect(g);g.connect(actx.destination);g.gain.setValueAtTime(.25,actx.currentTime);g.gain.exponentialRampToValueAtTime(.001,actx.currentTime+.5);o.start();o.stop(actx.currentTime+.5)}catch(e){}}
-function buzz(){try{navigator.vibrate&&navigator.vibrate([300,120,300,120,500])}catch(e){}beep();setTimeout(beep,450);document.body.classList.remove('flash');void document.body.offsetWidth;document.body.classList.add('flash')}
+function buzz(){const m=V&&V.alert||'vibrate';if(m==='silent')return;
+ try{navigator.vibrate&&navigator.vibrate([250,120,250])}catch(e){}
+ if(m!=='sound')return;beep();setTimeout(beep,450);document.body.classList.remove('flash');void document.body.offsetWidth;document.body.classList.add('flash')}
 async function keepAwake(){try{if('wakeLock' in navigator&&document.visibilityState==='visible')wl=await navigator.wakeLock.request('screen')}catch(e){}}
 document.addEventListener('visibilitychange',()=>{if(MODE==='player'&&document.visibilityState==='visible'){keepAwake();if(pPeer&&!pConn?.open)pDial()}});
 function pConnect(){
  if(typeof Peer!=='function'){pStatus="This page can't connect to other phones here. Open the game from its web address (for example the GitHub Pages link).";prender();return}
  try{pPeer&&pPeer.destroy()}catch(e){}
- pStatus='Connecting…';prender();keepAwake();
- pPeer=new Peer();
+ keepAwake();
+ pPeer=new Peer(PEERCFG);pStatus='Step 1 of 3: contacting the matchmaking server…';prender();clearTimeout(dialT);dialT=setTimeout(()=>{if(pPeer&&!pPeer.open){pStatus="Step 1 of 3: can't reach the matchmaking server (0.peerjs.com). This network may block it: try mobile data instead of Wi-Fi.";prender()}},10000);
  pPeer.on('open',pDial);
  pPeer.on('error',e=>{
   if(e&&e.type==='peer-unavailable'){pStatus=`No open game with code ${ME.code}. Check the code; the Storyteller may need to open the lobby. Retrying…`;prender();clearTimeout(dialT);dialT=setTimeout(pDial,4000);return}
-  pStatus='Connection problem ('+(e&&e.type||'unknown')+'). Retrying…';prender();clearTimeout(dialT);dialT=setTimeout(pConnect,5000);
+  pStatus=(e&&['network','server-error','socket-error','socket-closed'].includes(e.type)?"Can't reach the matchmaking server (0.peerjs.com). Try mobile data instead of Wi-Fi.":e&&e.type==='browser-incompatible'?'This browser can\u2019t make device-to-device connections. Try Safari or Chrome.':'Connection problem.')+' ('+(e&&e.type||'unknown')+') Retrying…';prender();clearTimeout(dialT);dialT=setTimeout(pConnect,5000);
  });
  pPeer.on('disconnected',()=>{try{if(!pPeer.destroyed)pPeer.reconnect()}catch(e){}});
 }
@@ -815,7 +825,9 @@ function pDial(){
  clearTimeout(dialT);if(!pPeer||pPeer.destroyed)return;if(pPeer.disconnected){try{pPeer.reconnect()}catch(e){}}
  try{pConn&&pConn.close()}catch(e){}
  const c=pPeer.connect(PREFIX+ME.code,{metadata:{pid:ME.pid,name:ME.name},reliable:true});pConn=c;
- c.on('open',()=>{pStatus='';c.send({t:'hello'});prender()});
+ pStatus=`Step 2 of 3: looking for game ${ME.code}…`;prender();
+ dialT=setTimeout(()=>{if(pConn===c&&!c.open){pStatus=`Step 3 of 3: found game ${ME.code} but couldn't open a link to the Storyteller's device. Some Wi-Fi networks block devices talking to each other: try this phone on mobile data. Still trying…`;prender();dialT=setTimeout(pDial,8000)}},12000);
+ c.on('open',()=>{clearTimeout(dialT);pStatus='';c.send({t:'hello'});prender()});
  c.on('data',d=>{if(d&&d.t==='state')onView(d)});
  c.on('close',()=>{if(pConn!==c)return;pStatus='Lost the Storyteller. Reconnecting…';prender();dialT=setTimeout(pDial,3000)});
  c.on('error',()=>{});
@@ -844,7 +856,7 @@ function prender(){
   <label class="mute">Game code<input id="jCode" value="${esc(ME.code)}" maxlength="4" autocapitalize="characters" autocomplete="off" style="font:700 28px Cinzel,serif;letter-spacing:.15em;text-transform:uppercase"></label>
   <label class="mute">Your name, as the Storyteller knows you<input id="jName" value="${esc(ME.name)}" maxlength="24" autocomplete="nickname"></label>
   <button class="pri" data-act="pJoin">Join</button>
-  <p class="mute" style="margin:0;font-size:14px">Keep this page open during the game. ${'vibrate' in navigator?'Your phone will vibrate when you need to act.':'This phone will beep and flash when you need to act (iPhones can\u2019t vibrate from a web page), so keep the volume up.'}</p></section></div>`;return}
+  <p class="mute" style="margin:0;font-size:14px">Keep this page open during the game. ${'vibrate' in navigator?'Your phone may vibrate when you need to act.':'iPhones can\u2019t vibrate from a web page, so the Storyteller may tap you when it\u2019s your turn.'}</p></section></div>`;return}
  if(!V||pStatus){app.innerHTML=`<div class="pl"><section class="card" style="display:grid;gap:12px"><div class="big" style="font-size:28px">${esc(ME.code)}</div><p style="margin:0;text-align:center">${esc(pStatus||'Waiting for the Storyteller…')}</p><button data-act="pLeave">Change code or name</button></section></div>`;return}
  if(V.seat<0){app.innerHTML=`<div class="pl"><section class="card" style="display:grid;gap:10px;text-align:center"><div class="big">Welcome, ${esc(ME.name)}</div><p style="margin:0">${V.stage==='game'?'The game has started but you are not seated yet. Ask the Storyteller to link your phone to your seat.':'You are in the lobby. Wait for the Storyteller to deal the characters.'}</p><button data-act="pLeave">Leave</button></section></div>`;return}
  const y=V.you,h=[];
@@ -892,7 +904,7 @@ const start=d=>{
  if(MODE==='player'){playerBoot();return}
  if(d&&d.v===1&&d.stage)S=d;
  else{try{const x=JSON.parse(localStorage.getItem(KEY)||'null');if(x&&x.v===1)S=x}catch(e){}}
- const f=fresh();for(const k of ['lobby','prompts','inbox','buzz','choices','requests'])if(S[k]==null)S[k]=f[k];
+ const f=fresh();for(const k of ['lobby','prompts','inbox','buzz','choices','requests','alerts'])if(S[k]==null)S[k]=f[k];
  render();
  if(S.lobby.open)setTimeout(()=>hostOpen(S.lobby.code),300);
 };
