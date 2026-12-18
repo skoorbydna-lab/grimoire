@@ -40,7 +40,7 @@ header{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 8
 .acts{display:flex;flex-wrap:wrap;gap:8px}
 </style>
 <header><div class="hb">
-  <div class="brand"><h1>Grimoire</h1><span>Storyteller companion · Trouble Brewing · unofficial fan tool · v6</span></div>
+  <div class="brand"><h1>Grimoire</h1><span>Storyteller companion · Trouble Brewing · unofficial fan tool · v7</span></div>
   <div id="phasePill" class="phase" hidden></div>
   <div class="acts" id="topActs"></div>
 </div></header>
@@ -213,6 +213,7 @@ baron:{n:'Baron',s:'Baron',t:'minion',a:'Two extra Outsiders are in play.'},
 imp:{n:'Imp',s:'Imp',t:'demon',a:'Each night after the first, picks a player to kill. If it picks itself, a Minion becomes the Imp.',pn:'They point to a player, who dies. If they pick themselves, a living Minion becomes the Imp: wake them and show "You are" with the Imp token.',r:['Dead']}
 };
 const IDS=Object.keys(R);
+const HOW={"washerwoman": "On the first night you are shown a Townsfolk character and two players: one of them has that character. It lets you vouch for someone, but the other player could be anyone. If you are drunk or poisoned, the information can be wrong.", "librarian": "On the first night you are shown an Outsider character and two players: one of them has it. If you are shown zero, no Outsiders are in play, which helps you catch anyone falsely claiming to be one.", "investigator": "On the first night you are shown a Minion character and two players: one of them is that Minion, so one of the two is evil. Share it carefully, because the Minion may be listening.", "chef": "On the first night you learn how many pairs of evil players sit next to each other. Zero means no two evil players are neighbours.", "empath": "Each night you learn how many of your two nearest living neighbours are evil. Your neighbours change as players die, so keep track of your numbers night by night.", "fortuneteller": "Each night you choose two players and learn whether either is the Demon. One good player is a red herring who also reads as the Demon to you, so a Yes is not proof on its own.", "undertaker": "Each night after the first, if someone was executed that day, you learn their real character. That tells the town whether it executed the Demon, a Minion or one of its own.", "monk": "Each night after the first, you choose another player to protect from the Demon. You cannot choose yourself. Protecting someone with a powerful character keeps them alive.", "ravenkeeper": "If the Demon kills you at night, you wake and choose a player to learn their character. Pick someone you suspect, or someone whose claim needs checking.", "virgin": "The first time you are nominated, if the nominator is a Townsfolk, they are executed straight away. If that happens, it shows that both of you are good, so it can be worth inviting a nomination.", "slayer": "Once per game, during the day, you publicly choose a player. If they are the Demon, they die. Save your shot until you are fairly sure, or use it to test a strong suspect.", "soldier": "The Demon cannot kill you. If you keep surviving while others die, the town may start to trust you, but the Demon may simply avoid you.", "mayor": "If only three players are alive and nobody is executed, good wins, so in the final three persuade the town not to execute. If the Demon attacks you at night, someone else might die instead.", "butler": "Each night you choose a Master (not yourself). The next day you may only vote if your Master is voting too. Choose someone you trust.", "drunk": "You believe you are a Townsfolk, but your ability does nothing and your information may be wrong. You are still on the good team.", "recluse": "Other players' abilities might see you as evil, or even as a Minion or the Demon. Their information about you can look bad, so it helps to tell the town early that you are the Recluse.", "saint": "If you are executed, the good team loses. Make sure the town knows not to execute you, without making it too easy for evil players to frame you.", "poisoner": "You are evil. Each night you choose a player to poison: their ability stops working and their information may be wrong until dusk the next day. Poisoning players who get information spreads confusion.", "spy": "You are evil. Each night you see the Storyteller's whole grimoire. You might register as good. Pass what you learn to your team and bluff as a good character.", "scarletwoman": "You are evil. If the Demon dies while five or more players are alive, you become the Demon. Keep a low profile and quietly keep the Demon alive until then.", "baron": "You are evil. Your presence adds two extra Outsiders to the game. Bluff as a Townsfolk, and expect the town to notice more Outsiders than usual.", "imp": "You are the Demon. Each night after the first you choose a player to kill. If you choose yourself, one of your Minions becomes the Imp. You are told three characters that are not in play: claim one of them and stick to it."};
 const DIST={5:[3,0,1,1],6:[3,1,1,1],7:[5,0,1,1],8:[5,1,1,1],9:[5,2,1,1],10:[7,0,2,1],11:[7,1,2,1],12:[7,2,2,1],13:[9,0,3,1],14:[9,1,3,1],15:[9,2,3,1]};
 const FIRST=['dusk','minioninfo','demoninfo','poisoner','spy','washerwoman','librarian','investigator','chef','empath','fortuneteller','butler','dawn'];
 const OTHER=['dusk','poisoner','monk','scarletwoman','imp','ravenkeeper','undertaker','empath','fortuneteller','butler','spy','dawn'];
@@ -814,12 +815,12 @@ function choiceHTML(id){
 
 /* ---------- phones: player side ---------- */
 const PKEY='botc-player-v1';
-let pUn=[],pHb=null,pRoom=null,openFresh=false,ME={code:'',name:'',pid:''},V=null,pPeer=null,pConn=null,pStatus='',pSel=[],pMode=null,seen='',showRole=false,actx=null,dialT=null,wl=null;
+let showScript=false,pUn=[],pHb=null,pRoom=null,openFresh=false,ME={code:'',name:'',pid:''},V=null,pPeer=null,pConn=null,pStatus='',pSel=[],pMode=null,seen='',showRole=false,actx=null,dialT=null,wl=null;
 try{Object.assign(ME,JSON.parse(localStorage.getItem(PKEY)||'{}'))}catch(e){}
 const meSave=()=>{try{localStorage.setItem(PKEY,JSON.stringify(ME))}catch(e){}};
 function playerBoot(){
  document.title='Grimoire · player';
- $('#topActs').innerHTML='';$('.brand span').textContent='Player phone · Trouble Brewing · v6';
+ $('#topActs').innerHTML='';$('.brand span').textContent='Player phone · Trouble Brewing · v7';
  const code=(QS.get('join')||'').toUpperCase().replace(/[^A-Z]/g,'');
  if(code&&code!==ME.code){ME.code=code}
  if(ME.code&&ME.name&&(!code||code===ME.code))pConnect();else prender();
@@ -890,8 +891,9 @@ function prender(){
   if(pMode){h.push(`<section class="card" style="display:grid;gap:10px"><h2>${pMode==='slayer'?'Who do you shoot?':'Who do you nominate?'}</h2>${pickGrid(1,pMode==='nominate')}<div class="row"><button class="pri" data-act="pAsk" ${pSel.length===1?'':'disabled'}>Send to the Storyteller</button><button data-act="pCancel">Cancel</button></div></section>`)}
   else h.push(`<div class="row">${V.canNom?'<button class="pri" data-act="pNom">Nominate someone</button>':''}${V.slayer?'<button data-act="pSlay">Use the Slayer shot</button>':''}</div>`);
  }
- h.push(`<section class="card" style="display:grid;gap:10px;text-align:center"><div class="mute">Your character</div>${showRole?`<div class="roleCard">${tok({n:y.rn,t:y.team})}<b>${esc(y.rn)}</b><div>${esc(y.ab)}</div></div><button data-act="pRole">Hide</button>`:`<button class="hidden-role" data-act="pRole">Tap to see your character</button>`}</section>`);
+ h.push(`<section class="card" style="display:grid;gap:10px;text-align:center"><div class="mute">Your character</div>${showRole?`<div class="roleCard">${tok({n:y.rn,t:y.team})}<b>${esc(y.rn)}</b><div>${esc(y.ab)}</div><div class="hint" style="text-align:left"><b>How to play</b><br>${esc(HOW[y.role]||'')}</div></div><button data-act="pRole">Hide</button>`:`<button class="hidden-role" data-act="pRole">Tap to see your character</button>`}</section>`);
  h.push(`<section class="card"><h2>Town</h2><div class="town">${V.town.map((t,i)=>`<div><span>${i+1}. ${esc(t.name)}${i===V.seat?' (you)':''}</span><span class="${t.dead?'warn':'mute'}">${t.dead?(t.vote?'dead · ghost vote':'dead · no vote'):'alive'}</span></div>`).join('')}</div></section>`);
+ h.push(`<section class="card" style="display:grid;gap:10px"><button data-act="pScript" style="text-align:start;font-family:Cinzel,serif;font-weight:700">${showScript?'Hide':'Show'} all characters on the script</button>${showScript?`<div class="ref">${TEAMS.map(t=>`<h3 style="font-size:16px;color:${TEAM[t].c}">${TEAM[t].n}</h3>`+IDS.filter(id=>R[id].t===t).map(id=>`<div style="--c:${TEAM[t].c}"><b>${R[id].n}</b><br>${R[id].a}</div>`).join('')).join('')}</div><p class="mute" style="font-size:14px;margin:0">Not every character is in play. Evil players may claim to be any of these.</p>`:''}</section>`);
  if(V.inbox.length)h.push(`<section class="card" style="display:grid;gap:8px"><h2>From the Storyteller</h2>${V.inbox.map(c=>`<div class="hint">${c.head?`<b>${esc(c.head)}</b> `:''}${c.roles.map(r=>esc(r.n)).join(', ')}${c.text?' · '+esc(c.text).replace(/\n/g,' · '):''}</div>`).join('')}</section>`);
  h.push(`<button data-act="pLeave">Leave this game</button>`);
  app.innerHTML=`<div class="pl">${h.join('')}</div>`;
@@ -912,7 +914,8 @@ Object.assign(A,{
  pAsk(){if(pSel.length!==1)return;psend({t:pMode==='slayer'?'slayer':'nominate',target:pSel[0]});toast('Sent to the Storyteller');pMode=null;pSel=[];prender()},
  pSeen(){ME.seen=V.inbox[0]?.id||'';openFresh=false;meSave();prender()},
  pOpen(){openFresh=true;prender()},
- pRole(){showRole=!showRole;prender()}
+ pRole(){showRole=!showRole;prender()},
+ pScript(){showScript=!showScript;prender()}
 });
 
 function render(){if(MODE!=='host')return;renderTop();S.stage==='game'?renderGame():renderSetup();
