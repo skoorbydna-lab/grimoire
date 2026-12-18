@@ -40,7 +40,7 @@ header{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 8
 .acts{display:flex;flex-wrap:wrap;gap:8px}
 </style>
 <header><div class="hb">
-  <div class="brand"><h1>Grimoire</h1><span>Storyteller companion · Trouble Brewing · unofficial fan tool · v9</span></div>
+  <div class="brand"><h1>Grimoire</h1><span>Storyteller companion · Trouble Brewing · unofficial fan tool · v10</span></div>
   <div id="phasePill" class="phase" hidden></div>
   <div class="acts" id="topActs"></div>
 </div></header>
@@ -627,6 +627,8 @@ const A={
  decoy(){commit(()=>S.alerts.decoy=!S.alerts.decoy);phonesRefresh()},
  lobbyOpen(){hostOpen()},
  lobbyClose(){hostClose()},
+ lobbyFresh(){openDlg(`<h2>Start a fresh lobby?</h2><p>This closes the current lobby, forgets everyone who joined and makes a new code. Players will need to join again with the new code. Seat names are kept.</p><div class="row"><button class="pri" data-act="lobbyFreshYes">Fresh lobby</button><button data-act="close">Cancel</button></div>`)},
+ lobbyFreshYes(){closeDlg();hostClose();S.lobby.members=[];S.lobby.code=null;if(S.players)S.players.forEach(p=>p.pid=null);H.seen={};H.hb={};H.sent={};save();hostOpen();setTimeout(phonesDlg,50)},
  copyLink(){const u=joinURL();try{navigator.clipboard.writeText(u).then(()=>toast('Join link copied'),()=>toast('Copy was blocked: '+u))}catch(e){toast(u)}},
  fillLobby(){commit(()=>{const m=S.lobby.members.map(m=>m.name);if(m.length>S.count)S.count=Math.min(15,m.length);S.names=Array.from({length:S.count},(_,i)=>m[i]||S.names[i]||'')})},
  wake(el){const id=el.dataset.id,i=+el.dataset.i,w=WAKE[id];commit(()=>{S.prompts[i]={id,title:R[id].n,text:w.t,n:w.n,self:w.self};bump(i);log(`Woke ${S.players[i].name} (${R[id].n}) on their phone.`)});toast(`Buzzing ${S.players[i].name}…`)},
@@ -767,7 +769,7 @@ function lobbyHTML(inSetup){
   <div class="${st==='open'?'ok':'warn'}">${st==='open'?'Lobby is open':'Connecting…'}${H.err?' · '+esc(H.err):''}</div>
   ${location.protocol==='file:'?'<div class="warn">This page is open as a file on this device, so phones can\u2019t open the link. Open the grimoire from its GitHub Pages address instead.</div>':''}<div class="mute" style="font-size:14px;overflow-wrap:anywhere">Players scan the code or open<br><b>${esc(joinURL())}</b></div>
   ${diag?`<div class="hint" style="display:grid;gap:4px">${diag.map(([k,v])=>`<div>${esc(k)}: <b class="${/^yes|local|internet|relay|open/.test(v)?'ok':/testing/.test(v)?'':'warn'}">${esc(v)}</b></div>`).join('')}</div>`:''}
-  <div class="row"><button data-act="diag">Test connection</button><button data-act="copyLink">Copy join link</button>${inSetup&&S.lobby.members.length?'<button data-act="fillLobby">Fill seats from lobby</button>':''}<button data-act="lobbyClose">Close lobby</button></div></div></div>
+  <div class="row"><button data-act="diag">Test connection</button><button data-act="copyLink">Copy join link</button>${inSetup&&S.lobby.members.length?'<button data-act="fillLobby">Fill seats from lobby</button>':''}<button data-act="lobbyClose">Close lobby</button><button data-act="lobbyFresh">Fresh lobby (new code)</button></div></div></div>
   <div class="members" style="margin-top:12px">${S.lobby.members.map(m=>{const seat=S.players.findIndex(p=>p.pid===m.pid);return`<div><span>${esc(m.name)}${S.stage==='game'?(seat>=0?` <span class="mute">· seat ${seat+1}</span>`:' <span class="warn">· not seated: link them from a token</span>'):''}</span><span class="${H.conns[m.pid]?'ok':'off'}">${H.conns[m.pid]?'connected':'offline'}</span></div>`}).join('')||'<p class="mute" style="margin:0">Nobody has joined yet.</p>'}</div>
   <div style="display:grid;gap:8px;margin-top:14px"><div class="mute" style="font-size:14px">How phones alert a player</div>
   <div class="row">${[['vibrate','Vibrate only'],['silent','Silent'],['sound','Vibrate + beep']].map(([m,l])=>`<button class="rt ${S.alerts.mode===m?'on':''}" style="--c:var(--gold)" data-act="alertMode" data-m="${m}">${l}</button>`).join('')}</div>
@@ -826,7 +828,7 @@ try{Object.assign(ME,JSON.parse(localStorage.getItem(PKEY)||'{}'))}catch(e){}
 const meSave=()=>{try{localStorage.setItem(PKEY,JSON.stringify(ME))}catch(e){}};
 function playerBoot(){
  document.title='Grimoire · player';
- $('#topActs').innerHTML='';$('.brand span').textContent='Player phone · Trouble Brewing · v9';
+ $('#topActs').innerHTML='';$('.brand span').textContent='Player phone · Trouble Brewing · v10';
  const code=(QS.get('join')||'').toUpperCase().replace(/[^A-Z]/g,'');
  if(code&&code!==ME.code){ME.code=code}
  if(ME.code&&ME.name&&(!code||code===ME.code))pConnect();else prender();
